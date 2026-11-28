@@ -427,7 +427,7 @@ public class WishwellNativePlugin extends Plugin {
                     if (pause > 0) Thread.sleep(pause / 4);
                 }
                 JSObject s = new JSObject();
-                int n = Math.min(items.length(), 24);
+                int n = Math.min(items.length(), 30);
                 for (int i = 0; i < n; i++) {
                     if (pause > 0) Thread.sleep(pause);
                     JSONArray it = items.getJSONArray(i);

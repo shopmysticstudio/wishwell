@@ -2285,7 +2285,7 @@ if(NATIVE){
 }
 
 /* Help improve Wishwell (on unless switched off): once a day, after the app has sat open and untouched for 20
-   seconds, the phone asks the AI service for up to 12 public idea titles that still need interests, rates each
+   seconds, the phone asks the AI service for up to 30 public idea titles that still need interests, rates each
    against the interest list with its own text model, and sends back only the interests it picked (no device id,
    nothing about the person or their lists). It is kept light: background priority, a pause between ideas, and
    it skips the day's turn on battery saver, data saver, under 30% battery when not charging, or a warm phone. */
@@ -2303,7 +2303,7 @@ async function helpTag(){
     if(!st||!st.ok||st.saver||st.dataSaver||st.thermal>=2||(st.battery>=0&&st.battery<30&&!st.charging))return false;
     try{localStorage.setItem(HELP_DAY,today)}catch(e){}
     const ac=window.AbortController?new AbortController():null,tm=setTimeout(()=>ac&&ac.abort(),8000);
-    let items=[];try{const r=await fetch(AI_BASE+"/tagwork",{method:"POST",headers:{"content-type":"application/json"},body:"{}",signal:ac?ac.signal:undefined});if(!r.ok)return false;const d=await r.json();items=(d&&Array.isArray(d.items)?d.items:[]).filter(it=>it&&it.k&&it.t).slice(0,12)}catch(e){return false}finally{clearTimeout(tm)}
+    let items=[];try{const r=await fetch(AI_BASE+"/tagwork",{method:"POST",headers:{"content-type":"application/json"},body:"{}",signal:ac?ac.signal:undefined});if(!r.ok)return false;const d=await r.json();items=(d&&Array.isArray(d.items)?d.items:[]).filter(it=>it&&it.k&&it.t).slice(0,30)}catch(e){return false}finally{clearTimeout(tm)}
     if(!items.length)return false;
     const r=await nat("sims",{items:items.map(it=>[String(it.k).slice(0,80),String(it.t).slice(0,80)+". "+String(it.c||"")]),refs:INTS.map(i=>i[0]+": "+i[1]),pause:200},30000).catch(()=>null);
     if(!r||!r.ready||!r.s)return false;
