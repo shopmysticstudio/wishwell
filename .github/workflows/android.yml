@@ -85,6 +85,23 @@ jobs:
           (cd android && ./gradlew --no-daemon -q app:dependencies --configuration releaseRuntimeClasspath | grep -i "mediapipe" | head -5) || true
           python3 scripts/check-16kb.py android/app/build/outputs/bundle/release/app-release.aab
 
+      - name: Check chip types and crash symbols in the bundle
+        run: |
+          python3 - android/app/build/outputs/bundle/release/app-release.aab <<'PY'
+          import sys, zipfile
+          n = zipfile.ZipFile(sys.argv[1]).namelist()
+          abis = sorted({p.split("/")[2] for p in n if p.startswith("base/lib/")})
+          print("Chip types:", ", ".join(abis))
+          for p in n:
+              if p.startswith("base/lib/"): print(" ", p)
+          sym = [p for p in n if "debugsymbols" in p.lower()]
+          print("Crash symbols inside the bundle:", len(sym), "files")
+          for p in sym: print(" ", p)
+          missing = {"arm64-v8a", "armeabi-v7a", "x86", "x86_64"} - set(abis)
+          if missing: sys.exit("Missing chip types: " + ", ".join(sorted(missing)))
+          if not sym: sys.exit("No crash symbols inside the bundle")
+          PY
+
       - name: Name the files
         run: |
           mkdir -p out

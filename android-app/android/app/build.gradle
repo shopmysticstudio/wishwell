@@ -11,6 +11,12 @@ android {
         versionCode((System.getenv("WISHWELL_VERSION_CODE") ?: "1").toInteger())
         versionName(System.getenv("WISHWELL_VERSION_NAME") ?: "dev")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        // Only the 32-bit placeholder is built here; MediaPipe brings its own 64-bit libraries.
+        externalNativeBuild {
+            cmake {
+                abiFilters 'armeabi-v7a', 'x86'
+            }
+        }
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
@@ -37,18 +43,28 @@ android {
                 signingConfig signingConfigs.upload
             }
             minifyEnabled false
+            // Native crash symbols ride inside the bundle, so Play can read native crash reports.
+            ndk {
+                debugSymbolLevel 'SYMBOL_TABLE'
+            }
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
     }
 }
 
 // MediaPipe also ships an on-phone chat model library (textgenai) that the text embedder doesn't use,
-// and x86 builds for emulators and some Chromebooks (those run the Arm build). Leaving them out
-// keeps the download small.
+// so it stays out. Every chip type stays in: Play sends each phone only its own, so the x86_64 copy
+// (Chromebooks, emulators) doesn't make anyone's download bigger.
 android {
     packaging {
         jniLibs {
-            excludes += ['**/libmediapipe_tasks_textgenai_jni.so', 'lib/x86/**', 'lib/x86_64/**']
+            excludes += ['**/libmediapipe_tasks_textgenai_jni.so']
+        }
+    }
+    externalNativeBuild {
+        cmake {
+            path file('src/main/cpp/CMakeLists.txt')
+            version '3.22.1'
         }
     }
 }
