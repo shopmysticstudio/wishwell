@@ -27,7 +27,7 @@ const TH = 0.3;         // a term and an idea this close count as a real match
 const DUP = 0.75;       // this close, and most of the words shared, is the same idea (0.95 and up always is)
 const OWNED = 0.6;      // this close to something they already have: leave it out
 const WEAK_MS = 60;     // one embedding slower than this: the phone is too slow, use server ranking
-const W = { emb: null, embState: "", slow: false, pool: null, f: {}, seeds: {}, vec: new Map(), tvec: new Map(),
+const W = { emb: null, embState: "", slow: false, pool: null, f: {}, seeds: {}, tags: {}, votes: {}, vec: new Map(), tvec: new Map(),
   found: { dups: [], gaps: new Set(), m: [] }, pre: null };
 const POS = () => A.S.forWho === "me" ? "your" : "their";
 const catCap = n => Math.max(2, Math.ceil(n / 4));
@@ -136,9 +136,24 @@ async function loadPool() {
   return W.pool;
 }
 function usePool(d) {
-  W.pool = (d.pool || []).filter(p => p && p.t && CATS[p.c]).map(p => ({ ...p, b: [p.t, p.c, p.lo || 0, p.hi || 0, ((d.f[p.k] || {}).ints || p.ints || []).join(" ").toLowerCase(), ""] }));
-  W.f = d.f || {}; W.seeds = d.seeds || {}; VOCAB = null;
+  W.f = d.f || {}; W.seeds = d.seeds || {}; W.tags = d.tags || {}; W.votes = d.votes || {}; VOCAB = null;
+  W.pool = (d.pool || []).filter(p => p && p.t && CATS[p.c]).map(p => { const t = tagOf(p);
+    return { ...p, tg: t, b: [p.t, p.c, p.lo || 0, p.hi || 0, ((t && t.i) || (W.f[p.k] || {}).ints || p.ints || []).join(" ").toLowerCase(), ""] }; });
 }
+/* ---------- tags: who an idea is for and what kind of thing it is (same rules as the server's /rank) ---------- */
+const BROAD = ["reader", "traveler", "cook", "music fan", "foodie", "student"];
+const KIDS = ["baby", "toddler", "preschool", "kid"];
+const band = a => KIDS.includes(a) || a === "teen" ? a : a ? "adult" : "";
+function tagOf(p) {
+  const t = W.tags[p.k]; if (t) return t;
+  const f = W.f[p.k] || null;
+  if (f && Array.isArray(f.ages) && f.ages.length) return { a: f.ages, i: f.ints || [], k: f.kind || "", nt: f.notech ? 1 : 0, l: f.life || [] };
+  if (p.seed && Array.isArray(p.ages)) return { a: [...new Set(p.ages.map(band))], i: p.sints || [], k: "" };
+  if (f && Array.isArray(f.age)) return { a: [f.age[0] ? "kid" : "", f.age[1] ? "teen" : "", f.age[2] ? "adult" : ""].filter(Boolean), i: f.ints || [], k: "" };
+  const v = W.votes[p.k];
+  return v ? { a: null, i: v, k: "" } : null;
+}
+const kindOf = p => (p.tg && p.tg.k) || normalize(p.t).split(" ").slice(-2).join(" ");
 // Pool vectors, saved on the phone, made in small steps while the phone is idle.
 function poolVectors(done) {
   if (!W.emb || !W.pool) return done && done();
@@ -196,7 +211,7 @@ function terms() {
 const cutTerms = () => A.S.items.filter(i => i.status === "cut").slice(-30).map(i => ({ text: i.title, v: vec(i.title) }));
 
 /* ---------- ranking a round ---------- */
-function score(p, T, C, cutP) {
+function score(p, T, C, cutP, want) {
   const pv = W.vec.get(p.k) || null;
   let best = 0, second = 0, bt = null;
   for (const t of T) { let s = sim(p.t, t.text, pv, t.v);
@@ -208,10 +223,17 @@ function score(p, T, C, cutP) {
   let s = best + 0.25 * second + 0.12 * (p.kept + 2 * p.top - p.cut) / (p.kept + p.top + p.cut + 4) + 0.03 * ageFit(p.b) - 0.04 * cutP(p.b);
   if (cutS > 0.6) s -= (cutS - 0.5) * 2;
   if (Array.isArray(f.age)) { if (A.S.age === "teen" && f.age[1] === 0) s -= 0.15; if (A.S.age && A.S.age !== "teen" && f.age[2] === 0) s -= 0.15; }
+  // A life stage read from Details ("a horror fan", "a new parent") that the idea is tagged for.
+  if (want && want.length && p.tg && p.tg.l) for (const l of p.tg.l) if (want.includes(l)) s += BROAD.includes(l) ? 0.08 : 0.2;
   return { p, s, best: bt ? best / bt.w : 0, t: bt, pv };
 }
-function allowed(p, mb, seen) {
+function allowed(p, mb, seen, notech) {
   if (seen.has(p.t.toLowerCase()) || p.lo > mb || (A.S.budget === "9999" && p.hi < 150)) return false;
+  // Ages are a hard filter: untagged ideas never go to kids under 13, and with no age, ideas only for young kids stay out.
+  const qb = band(A.S.age || ""), a = p.tg && p.tg.a;
+  if (qb) { if (a ? !a.includes(qb) : KIDS.includes(qb)) return false; }
+  else if (a && a.length && a.every(x => KIDS.includes(x))) return false;
+  if (notech && !(p.tg && p.tg.nt)) return false;
   const tx = (p.t + " " + p.b[4]).toLowerCase();
   if (GEN_RE.test(tx) && !((A.S.lean === "fem" && FEM_RE.test(tx)) || (A.S.lean === "masc" && MASC_RE.test(tx)))) return false;
   return true;
@@ -241,20 +263,21 @@ function rankRound(n) {
   // No taste yet: start from what people of the same age and budget kept most.
   const seedT = seedTerms();
   const TT = T.length ? T : seedT;
-  const scored = W.pool.filter(p => allowed(p, mb, seen)).map(p => score(p, TT, C, cutP)).sort((a, b) => b.s - a.s);
-  const picks = [], cats = {}, cap = catCap(n), wn = wildCount(n), dups = W.found.dups;
+  const tn = A.topicsNow ? A.topicsNow() : { want: [], notech: false };
+  const scored = W.pool.filter(p => allowed(p, mb, seen, tn.notech)).map(p => score(p, TT, C, cutP, tn.want)).sort((a, b) => b.s - a.s);
+  const picks = [], cats = {}, kinds = new Set(), cap = catCap(n), wn = wildCount(n), dups = W.found.dups;
   const skip = { cap: 0, rep: 0, own: 0, ok: scored.length, all: W.pool.length };
   for (const x of scored) {
     if (picks.length >= n - wn) break;
-    if ((cats[x.p.c] || 0) >= cap) { skip.cap++; continue; }
+    if ((cats[x.p.c] || 0) >= cap || kinds.has(kindOf(x.p))) { skip.cap++; continue; }
     if (nearRepeat(x.p, x.pv, shown, dups) || picks.some(y => isDup(x.p.t, y.p.t, sim(x.p.t, y.p.t, x.pv, y.pv)))) { skip.rep++; continue; }
     if (own.length && ownedHit(x.p.t, x.pv, own)) { skip.own++; continue; }
-    cats[x.p.c] = (cats[x.p.c] || 0) + 1; picks.push(x);
+    cats[x.p.c] = (cats[x.p.c] || 0) + 1; kinds.add(kindOf(x.p)); picks.push(x);
   }
   const good = picks.filter(x => x.best >= TH).length;
   // Wildcard: something well loved that nothing they said points to.
   if (wn) {
-    const wild = scored.filter(x => x.best < 0.15 && x.p.kept + x.p.top >= 2 && x.p.kept + x.p.top > x.p.cut && !picks.includes(x) && (cats[x.p.c] || 0) < cap && !nearRepeat(x.p, x.pv, shown) && !(own.length && ownedHit(x.p.t, x.pv, own)))
+    const wild = scored.filter(x => x.best < 0.15 && x.p.kept + x.p.top >= 2 && x.p.kept + x.p.top > x.p.cut && !picks.includes(x) && (cats[x.p.c] || 0) < cap && !kinds.has(kindOf(x.p)) && !nearRepeat(x.p, x.pv, shown) && !(own.length && ownedHit(x.p.t, x.pv, own)))
       .sort((a, b) => (b.p.kept + 2 * b.p.top) - (a.p.kept + 2 * a.p.top))[0];
     if (wild) { wild.wild = true; picks.splice(Math.min(3, picks.length), 0, wild); }
   }
@@ -288,8 +311,8 @@ function addPicks(picks, round) {
   let c = 0;
   for (const x of picks) {
     const p = x.p;
-    const it = addItem({ title: p.t, cat: p.c, lo: p.lo, hi: p.hi, why: x.wild ? "Something new to try, loved by other people" : x.bundle ? "Two small gifts that go together, inside the budget" : why(x.t, p), src: "Starter idea" });
-    it.round = round; it.pool = 1; if (x.wild) it.wild = 1; if (x.t && x.t.kind === "seed") it.seed = 1;
+    const it = addItem({ title: p.t, cat: p.c, lo: p.lo, hi: p.hi, why: x.wild ? "Something new to try, loved by other people" : x.bundle ? "Two small gifts that go together, inside the budget" : why(x.t, p) || "Fits your picks", src: "Starter idea" });
+    it.round = round; if (!p.seed) it.pool = 1; if (x.wild) it.wild = 1; if (x.t && x.t.kind === "seed") it.seed = 1;
     if (x.t && x.t.kind === "kept") it.bc = x.t.label;
     it.mt = x.wild ? "" : x.t ? (x.t.rep || (x.t.kind === "note" ? (x.t.one || "details") : "")) : "";
     c++;
@@ -341,9 +364,9 @@ async function serverRank(n) {
   const kept = A.S.kept.map(byId).filter(Boolean).map(i => i.title), cut = A.S.items.filter(i => i.status === "cut").map(i => i.title);
   try {
     const r = await fetch(BASE + "/rank", { method: "POST", headers: { "content-type": "application/json", "x-beta-code": code() },
-      body: JSON.stringify({ n, age: A.S.age || "", ints: A.S.ints, quiz: PAIRS.flatMap(p => picks(p).map(o => o[2])), budget: A.S.budget, kept, cut, seen: [...A.S.items.map(i => i.title), ...A.S.have].slice(-120) }) });
+      body: JSON.stringify({ n, age: A.S.age || "", lean: A.S.lean || "", ...(A.topicsNow ? A.topicsNow() : {}), ints: A.S.ints, quiz: PAIRS.flatMap(p => picks(p).map(o => o[2])), budget: A.S.budget, kept, cut, seen: [...A.S.items.map(i => i.title), ...A.S.have].slice(-120) }) });
     if (!r.ok) return [];
-    return ((await r.json()).ideas || []).map(i => ({ p: { k: keyOf(i.title), t: i.title, c: CATS[i.category] ? i.category : "Other", lo: i.lo, hi: i.hi }, t: null, best: 0 }));
+    return ((await r.json()).ideas || []).map(i => ({ p: { k: keyOf(i.title), t: i.title, c: CATS[i.category] ? i.category : "Other", lo: i.lo, hi: i.hi, seed: i.seed ? 1 : 0 }, t: null, best: 0 }));
   } catch (e) { return []; }
 }
 
@@ -448,6 +471,65 @@ function resortNew() {
   items.sort((a, b) => val(b) - val(a)).forEach((i, k) => i.ord = ords[k]);
 }
 
+/* ---------- Details read by meaning: life stages the typed words point to ---------- */
+// Only these fixed words ever leave the phone (as /rank topics), never what was typed.
+const LIFE = { "new parent": "a new parent with a baby", "student": "a college student", "grad student": "a graduate student writing a thesis, PhD",
+  "homeowner": "a new homeowner, house", "traveler": "travel, trips abroad, vacations", "cook": "cooking, home chef, kitchen", "music fan": "concerts, bands, live music",
+  "reader": "reading books, novels", "theater fan": "theater, Broadway musicals, plays", "gamer": "video games", "outdoorsy": "hiking, camping, outdoors",
+  "artist": "painting, drawing, art", "maker": "DIY, crafts, building things", "pet owner": "a dog or cat owner", "fitness": "working out, gym, running",
+  "coffee lover": "coffee", "foodie": "food, restaurants, fine dining", "horror fan": "horror novels and movies, scary stories, Stephen King",
+  "fantasy fan": "fantasy novels, dragons, dungeons", "space fan": "space, astronomy, planets", "couple": "a married couple, partner, anniversary" };
+let lifeV = null;
+function topics() {
+  if (!W.emb) return [];
+  if (!lifeV) lifeV = Object.entries(LIFE).map(([k, d]) => [k, vec(d)]).filter(x => x[1]);
+  const out = new Set();
+  for (const l of noteParts().likes) { const v = vec(l.text); if (!v) continue;
+    for (const [k, lv] of lifeV) if (dot(v, lv) >= 0.4) out.add(k); }
+  return [...out].slice(0, 6);
+}
+
+/* ---------- Help improve Wishwell: opt-in tagging on this phone ----------
+   Off unless turned on. While the phone is idle, on Wi-Fi (not data saver) and, where the phone says, charging,
+   it asks for up to 12 public idea titles that have no tags, scores them against the interest list with its own
+   text model, and sends back only the interests it picked. Nothing about the person or their list is sent. */
+const HELP_KEY = "wishwell-help-tag";
+const helpOn = () => { try { return localStorage.getItem(HELP_KEY) === "on"; } catch (e) { return false; } };
+let helpDone = false;
+async function helpOk() {
+  if (!helpOn() || helpDone || document.visibilityState !== "visible" || !W.emb || !BASE || !code()) return false;
+  const c = navigator.connection; if (c && (c.saveData || c.type === "cellular" || /2g|3g/.test(c.effectiveType || ""))) return false;
+  try { if (navigator.getBattery) { const b = await navigator.getBattery(); if (!b.charging) return false; } } catch (e) {}
+  return true;
+}
+let intV = null;
+async function helpTag() {
+  if (!(await helpOk())) return;
+  helpDone = true;
+  try {
+    const r = await fetch(BASE + "/tagwork", { method: "POST", headers: { "content-type": "application/json", "x-beta-code": code() }, body: "{}" });
+    if (!r.ok) return;
+    const items = ((await r.json()).items || []).slice(0, 12);
+    if (!intV) intV = INTS.map(i => [i[0], vec(i[0] + ": " + i[1])]).filter(x => x[1]);
+    const votes = [];
+    for (const it of items) {
+      await new Promise(res => idle(res));
+      const v = vec(it.t + ". " + it.c); if (!v) continue;
+      const ints = intV.map(([n, iv]) => [n, dot(v, iv)]).filter(x => x[1] >= TH).sort((a, b) => b[1] - a[1]).slice(0, 3).map(x => x[0]);
+      votes.push({ k: it.k, i: ints });
+    }
+    if (votes.length) fetch(BASE + "/tagvotes", { method: "POST", headers: { "content-type": "application/json", "x-beta-code": code() }, body: JSON.stringify({ votes }) }).catch(() => {});
+  } catch (e) {}
+}
+function helpSwitch() {
+  const line = $("#shareSwLine"); if (!line || $("#wwHelpLine")) return;
+  const p = document.createElement("p"); p.className = "small"; p.id = "wwHelpLine";
+  p.innerHTML = '<label><input type="checkbox" id="wwHelp"> Help improve Wishwell on this phone</label> <span class="muted">Now and then, while your phone is idle on Wi-Fi, it sorts a few public gift ideas and sends back only the sorting. Nothing about you or your list.</span>';
+  line.parentNode.insertBefore(p, line.nextSibling);
+  const c = $("#wwHelp"); c.checked = helpOn();
+  c.addEventListener("change", () => { try { localStorage.setItem(HELP_KEY, c.checked ? "on" : "off"); } catch (e) {} if (c.checked) idle(helpTag); });
+}
+
 /* ---------- the round, called from getIdeas ---------- */
 async function round(n, opt) {
   opt = opt || {};
@@ -475,7 +557,8 @@ function prep() { if (!W.emb) return; A.S.items.slice(-40).forEach(i => vec(i.ti
 function start(tries) {
   if (!code()) { tries = (tries || 0) + 1; if (tries < 600) setTimeout(() => start(tries), 500); return; }
   W.swipes = A.S.swipeLiked || [];
-  idle(async () => { await loadPool(); await loadEmbedder(); poolVectors(); checkSwipe(); });
+  idle(async () => { await loadPool(); await loadEmbedder(); poolVectors(() => idle(helpTag)); checkSwipe(); });
+  helpSwitch();
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkSwipe(); else report(); });
   // Buttons: past lists and the swipe link, beside More ideas.
   const more = $("#moreBtn");
@@ -492,8 +575,8 @@ function start(tries) {
 
 window.WWSmart = {
   on: () => !!(code() && BASE),
-  round, after, report, orderQuiz, archive, checkSwipe, makeSwipe, state: () => ({ emb: W.embState, pool: W.pool ? W.pool.length : 0, vec: W.vec.size, slow: W.slow }),
-  owned: ownedList, _test: { normalize, cleanText, noteParts, rankRound, terms, sim, vec, W }
+  round, after, report, orderQuiz, archive, checkSwipe, makeSwipe, topics, state: () => ({ emb: W.embState, pool: W.pool ? W.pool.length : 0, vec: W.vec.size, slow: W.slow }),
+  owned: ownedList, _test: { normalize, cleanText, noteParts, rankRound, terms, sim, vec, W, tagOf, topics, helpTag }
 };
 try { start(); } catch (e) { if (DBG) document.getElementById("wwDebug").textContent += (window.__wwErr = "\nstart failed: " + e.message); }
 // ?smartdebug=1 shows what the matcher is doing, for testing.

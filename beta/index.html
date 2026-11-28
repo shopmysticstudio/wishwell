@@ -1174,6 +1174,7 @@ const PAIRS=[
 ];
 const STYLES=[["Practical","Stuff they'll use every day"],["Wow factor","The gift they'll show off"],["Cozy","Comfort and good vibes"],["Surprise me","Mix in some wild cards"]];
 const BUDGETS=[["25","Under $25"],["75","Up to $75"],["200","Up to $200"],["9999","$200 and up"],["any","Any price"]];
+const KID_AGES=[["baby","Under 1","Baby"],["toddler","1 to 2","Toddler"],["preschool","3 to 5","Preschooler"],["kid","6 to 12","Kid"]],isKid=a=>KID_AGES.some(k=>k[0]===a);
 const AGES=[["teen","13 to 17","Gen Z or Gen Alpha"],["young","18 to 29","Gen Z"],["adult","30 to 44","Millennial"],["mid","45 to 59","Gen X"],["older","60 and up","Boomer or older"]];
 const LEANS=[["fem","Lean feminine","Jewelry, makeup and the like can show up"],["masc","Lean masculine","Beard care, cologne and the like can show up"],["neutral","Keep it neutral","Everyday ideas for anyone"]];
 const STEPS=["who","age","lean",...PAIRS.map(p=>p.id),"ints","style","budget","notes"];
@@ -1188,7 +1189,7 @@ function renderQuiz(){
   if(id==="who"){h=`<h2 class="qq">Who's this list for?</h2><p class="qsub">A few quick taps and Wishwell learns their taste.</p>
    <div class="pair"><button type="button" class="opt" style="background:var(--teal)" data-who="me" aria-pressed="${S.forWho==="me"}">Me<small>Make my own wishlist</small></button><button type="button" class="opt" style="background:var(--navy)" data-who="them" aria-pressed="${S.forWho==="them"}">Someone else<small>Find gifts for them</small></button></div>
    <label class="field" style="max-width:720px"><span>${S.forWho==="me"?"Your":"Their"} first name <span class="muted small">(optional)</span></span><input type="text" id="qName" maxlength="30" autocomplete="off" value="${esc(S.name)}" placeholder="Sam"></label>`}
-  else if(id==="age"){const me=S.forWho==="me";h=`<h2 class="qq">${me?"How old are you?":"About how old are they?"}</h2><p class="qsub">Optional. It helps the first ideas fit the stage of life.</p><div class="tiles">${AGES.map(([v,n,d])=>`<button type="button" class="tile" data-age="${v}" aria-pressed="${S.age===v}">${esc(n)}<small>${esc(d)}</small></button>`).join("")}</div><button type="button" class="neither" data-age="">Skip</button>`}
+  else if(id==="age"){const me=S.forWho==="me";h=`<h2 class="qq">${me?"How old are you?":"About how old are they?"}</h2><p class="qsub">Optional. It helps the first ideas fit the stage of life.</p><div class="tiles">${(me?AGES:[...KID_AGES,...AGES]).map(([v,n,d])=>`<button type="button" class="tile" data-age="${v}" aria-pressed="${S.age===v}">${esc(n)}<small>${esc(d)}</small></button>`).join("")}</div><button type="button" class="neither" data-age="">Skip</button>`}
   else if(id==="lean"){h=`<h2 class="qq">Lean any ideas by gender?</h2><p class="qsub">Optional. Most ideas are for anyone either way.</p><div class="tiles">${LEANS.map(([v,n,d])=>`<button type="button" class="tile" data-lean="${v}" aria-pressed="${S.lean===v}">${esc(n)}<small>${esc(d)}</small></button>`).join("")}</div><button type="button" class="neither" data-lean="">Skip</button>`}
   else if(PAIRS.some(p=>p.id===id)){const p=PAIRS.find(p=>p.id===id);const cur=S.quiz[id];
    h=`<h2 class="qq">${esc(p.q)}</h2><p class="qsub">Go with your gut.</p><div class="pair">${p.o.map((o,k)=>`<button type="button" class="opt" style="background:${CATS[o[3]]}" data-k="${k}" aria-pressed="${cur===k}">${esc(o[0])}<small>${esc(o[1])}</small></button>`).join("")}</div><button type="button" class="opt both" style="background:linear-gradient(100deg,${CATS[p.o[0][3]]} 0 50%,${CATS[p.o[1][3]]} 50% 100%)" data-k="2" aria-pressed="${cur===2}">Both<small>${esc(p.o[0][1])} and ${esc(p.o[1][1].toLowerCase())}</small></button><button type="button" class="neither" data-k="-1">Neither, skip</button>`}
@@ -1205,7 +1206,7 @@ $("#qbody").addEventListener("click",e=>{
   const id=STEPS[qi];const t=e.target;
   const ag=t.closest("[data-age]");if(ag){S.age=ag.dataset.age;qNext();return}
   const ln=t.closest("[data-lean]");if(ln){S.lean=ln.dataset.lean;qNext();return}
-  const who=t.closest("[data-who]");if(who){S.forWho=who.dataset.who;const n=$("#qName");if(n)S.name=n.value.trim();qNext();return}
+  const who=t.closest("[data-who]");if(who){S.forWho=who.dataset.who;if(S.forWho==="me"&&isKid(S.age))S.age="";const n=$("#qName");if(n)S.name=n.value.trim();qNext();return}
   const k=t.closest("[data-k]");if(k){const v=+k.dataset.k;if(v<0)delete S.quiz[id];else S.quiz[id]=v;S.m.quizTaps=(S.m.quizTaps||0)+1;qNext();return}
   const c=t.closest("#ints .chip");if(c){const n=c.dataset.i;S.ints=S.ints.includes(n)?S.ints.filter(x=>x!==n):[...S.ints,n];c.setAttribute("aria-pressed",S.ints.includes(n));save();return}
   if(t.closest("[data-next]")){qNext();return}
@@ -1434,16 +1435,32 @@ if(THINKMAP&&/[?&]thinkdemo=1/.test(location.search))setTimeout(async()=>{const 
 /* When AI ideas can't run, ask the AI service (no AI used) for saved ideas that people kept, matched to the
    quiz, before falling back to the built-in starter list. Sends what the slow-phone ranking sends: age, lean,
    interests, quiz picks, budget and the titles already seen, kept or cut. Never the Details box. */
+/* Topic words from Details, for the no-AI matcher: the typed text stays on this device; only words from this
+   fixed list are sent, like "horror fan" or "pasta". */
+const TOPIC_MAP=[[/\b(pasta|italian|ravioli|lasagn\w*|gnocchi|risotto)\b/,["foodie","cook","pasta","italian"]],[/\b(cook\w*|chef|bak(e|es|ing|er)|kitchen)\b/,["cook","cooking"]],
+ [/\b(stephen king|horror|scary|spooky|creepy|thriller)\b/,["horror fan","horror","reader"]],[/\b(fantasy|dragons?|dungeons?|tolkien|litrpg|wizards?)\b/,["fantasy fan","fantasy","reader"]],
+ [/\b(reads?|reading|reader|books?|novels?|bookworm)\b/,["reader","books"]],[/\b(theat(er|re)|broadway|musicals?|plays in|acting|actor|actress)\b/,["theater fan","movies and shows"]],
+ [/\b(concerts?|edm|emo|rave|festivals?|live music|gigs?|punk|metal)\b/,["music fan","concert","music"]],[/\b(vinyl|records?|turntable)\b/,["music fan","vinyl"]],
+ [/\b(new baby|newborn|just had a baby|new (mom|dad|parents?)|expecting|first baby)\b/,["new parent"]],[/\b(ph\.?d|doctorate|grad(uate)? (school|student)|dissertation|thesis|masters)\b/,["grad student"]],
+ [/\b(college|university|student)\b/,["student"]],[/\b(travel\w*|trips?|vacation|flights?|abroad|uk|london|england|europe|passport)\b/,["traveler","travel"]],
+ [/\b(coffee|espresso|latte)\b/,["coffee lover"]],[/\b(camp\w*|hik(e|es|ing|er)|outdoors?|nature)\b/,["outdoorsy","outdoors"]],[/\b(gamer|gaming|video games?)\b/,["gamer"]],
+ [/\b(dogs?|cats?|puppy|kitten|pets?)\b/,["pet owner","pets"]],[/\b(artist|drawing|draws|painting|paints|sketch\w*)\b/,["artist"]],[/\b(space|astronom\w*|stars|planets|nasa)\b/,["space fan"]],
+ [/\b(gym|running|runner|yoga|fitness|workouts?)\b/,["fitness"]],[/\b(puzzles?)\b/,["puzzles"]],[/\b(wooden|wood toys?|montessori|waldorf)\b/,["wooden"]],[/\b(dolls?)\b/,["doll"]],
+ [/\b(blankets?|knit\w*)\b/,["blanket"]],[/\b(mud kitchen|sandbox|water table)\b/,["outdoors","kitchen"]],[/\b(music|songs?|sing\w*|piano|guitar)\b/,["music"]]];
+const NOTECH_RE=/\b(no (tech|screens?|electronics)|screen[- ]free|unplugged|low[- ]tech|montessori|waldorf)\b/;
+const topicsNow=()=>{const d=detailTopics();try{if(window.WWSmart&&WWSmart.topics)WWSmart.topics().forEach(w=>{if(!d.want.includes(w)&&d.want.length<12)d.want.push(w)})}catch(e){}return d};
+function detailTopics(){const tx=String(S.notes||"").toLowerCase();const want=new Set();TOPIC_MAP.forEach(([re,w])=>{if(re.test(tx))w.forEach(x=>want.add(x))});
+  return{want:[...want].slice(0,12),notech:NOTECH_RE.test(tx)}}
 async function poolIdeas(n){
   if(!AI_ON||n<1)return 0;
   const kept=S.kept.map(byId).filter(i=>i&&!i.mine).map(i=>i.title),cut=S.items.filter(i=>i.status==="cut").map(i=>i.title);
   const ac=window.AbortController?new AbortController():null,tm=setTimeout(()=>ac&&ac.abort(),5000);
   let d;try{const r=await fetch(String(CFG.aiUrl).trim().replace(/\/+$/,"")+"/rank",{method:"POST",headers:aiHeaders(false),signal:ac?ac.signal:undefined,
-    body:JSON.stringify({n,age:S.age||"",lean:S.lean||"",ints:S.ints,quiz:PAIRS.flatMap(p=>picks(p).map(o=>o[2])),budget:S.budget,kept,top:kept.slice(0,3),cut,seen:[...S.items.map(i=>i.title),...S.have].slice(-120)})});
+    body:JSON.stringify({n,age:S.age||"",lean:S.lean||"",ints:S.ints,quiz:PAIRS.flatMap(p=>picks(p).map(o=>o[2])),budget:S.budget,kept,top:kept.slice(0,3),cut,seen:[...S.items.map(i=>i.title),...S.have].slice(-120),...topicsNow()})});
     if(!r.ok)return 0;d=await r.json()}catch(e){return 0}finally{clearTimeout(tm)}
   const have=new Set([...S.items.map(i=>i.title.toLowerCase()),...S.have.map(h=>String(h).toLowerCase())]);let c=0;
   (d&&Array.isArray(d.ideas)?d.ideas:[]).forEach(o=>{if(c>=n||!o||!o.title||have.has(String(o.title).toLowerCase()))return;have.add(String(o.title).toLowerCase());
-    const it=addItem({title:o.title,cat:o.category,lo:o.lo,hi:o.hi,why:"Fits your picks, and people like you kept it",src:"Starter idea"});it.pool=1;c++});
+    const it=addItem({title:o.title,cat:o.category,lo:o.lo,hi:o.hi,why:o.seed?"Fits your picks":"Fits your picks, and people like you kept it",src:"Starter idea"});if(!o.seed)it.pool=1;c++});
   return c;
 }
 async function getIdeas(){
@@ -1473,7 +1490,8 @@ async function getIdeas(){
   let fill=0;if(SM&&got<4){try{fill=(await SM.round(8-got,{force:true})).got;got+=fill}catch(e){}}
   if(got<4){try{const p=await poolIdeas(8-got);fill+=p;got+=p}catch(e){}}
   if(SM)try{SM.after(S.round)}catch(e){}
-  if(got<4){const b=bankIdeas(8-got);got+=b;if(!got)msg.innerHTML=`<p class="note">You've seen every starter idea for these interests. Add more details on the Start page.</p>`}
+  if(got<4&&!isKid(S.age)){const b=bankIdeas(8-got);got+=b;if(!got)msg.innerHTML=`<p class="note">You've seen every starter idea for these interests. Add more details on the Start page.</p>`}
+  if(!got&&isKid(S.age))msg.innerHTML=`<p class="note">Ideas for young kids need a connection. Check it and tap More ideas.</p>`;
   if(got&&!msg.querySelector(".err"))msg.innerHTML=!sample&&bankIdeas.noteMiss?`<p class="note">None of the starter ideas matched the words in Details, so these come from the quiz. Words like puzzles, camping or coffee match best.</p>`:"";
   if(note)msg.innerHTML=`<p class="note">${note}</p>`;
   /* beta: when the on-phone matcher filled the round, these aren't starter ideas */
@@ -2056,7 +2074,7 @@ if(CFG.aiUrl){sample={json:async(_p,o)=>{
 setAi();
 if("serviceWorker" in navigator&&location.protocol==="https:")navigator.serviceWorker.register("sw.js").catch(()=>{});
 /* beta: what smart.js (the on-phone matcher) reads from the app; this script is one block, so nothing here is global */
-window.__WW={get S(){return S},get qi(){return qi},get LOG_URL(){return LOG_URL},AI_ON,CFG,$,BANK,INTS,STOP,stem,CATS,PAIRS,picks,byId,ageFit,GEN_RE,FEM_RE,MASC_RE,cutPenalty,maxB,addItem,logNames,logSafe,STEPS,fresh,save,show,render,toast,esc};
+window.__WW={get S(){return S},get qi(){return qi},get LOG_URL(){return LOG_URL},AI_ON,CFG,$,BANK,INTS,STOP,stem,CATS,PAIRS,picks,byId,ageFit,GEN_RE,FEM_RE,MASC_RE,cutPenalty,maxB,addItem,logNames,logSafe,STEPS,fresh,save,show,render,toast,esc,topicsNow,isKid};
 }
 </script>
 <script src="smart.js?v=11"></script>
