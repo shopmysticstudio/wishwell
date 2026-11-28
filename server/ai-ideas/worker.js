@@ -86,13 +86,20 @@
 const DEFAULT_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 // Used when the main model is slow or its reply is unusable. "off" turns it off.
 const BACKUP_MODEL = "@cf/meta/llama-3.1-8b-instruct-fp8-fast";
+import { TAGS } from "./tags.js";
+
 const CATS = ["Tech", "Gaming", "Making", "Art", "Music", "Sports", "Outdoors", "Science",
   "Books", "Food", "Style", "Room", "Experiences", "Beauty", "Other"];
 const INTERESTS = ["Tech", "Gaming", "Making", "Art", "Music", "Sports", "Outdoors", "Space and science",
   "Books", "Cooking", "Style", "Room setup", "Cars", "Pets", "Puzzles", "Beauty", "Jewelry", "Travel",
   "Movies and shows", "Crafts", "Coffee and tea", "Self-care", "Friends and parties"];
 // Optional age range and gender lean from the quiz.
-const AGES = { teen: "13 to 17 (Gen Z or Gen Alpha)", young: "18 to 29 (Gen Z)", adult: "30 to 44 (Millennial)",
+// Life stages and fan types an idea can be tagged with, and topic words the details can point to.
+const LIFE = ["new parent", "student", "grad student", "homeowner", "traveler", "cook", "music fan", "reader", "theater fan", "gamer",
+  "outdoorsy", "artist", "maker", "pet owner", "fitness", "coffee lover", "foodie", "horror fan", "fantasy fan", "space fan", "couple"];
+const AGES = { baby: "under 1 (a baby; the gift is mostly chosen by the parents, so keep it safe for babies)",
+  toddler: "1 to 2 (a toddler; keep it safe for small children, no small parts)",
+  preschool: "3 to 5 (a preschooler)", kid: "6 to 12 (a kid)", teen: "13 to 17 (Gen Z or Gen Alpha)", young: "18 to 29 (Gen Z)", adult: "30 to 44 (Millennial)",
   mid: "45 to 59 (Gen X)", older: "60 and up (Boomer or older)" };
 const LEANS = { fem: "lean feminine: jewelry, makeup and similar items are welcome",
   masc: "lean masculine: beard care, cologne and similar items are welcome", neutral: "keep it gender neutral" };
@@ -189,7 +196,10 @@ function readPayload(raw) {
     top: list(p.top, 5, 80),
     keptAi: list(p.keptAi, 40, 60),
     cut: list(p.cut, 40, 80),
-    seen: list(p.seen, 120, 80)
+    seen: list(p.seen, 120, 80),
+    // Topic words the device picked from the details (from a fixed list, never the typed text) and a no-tech ask.
+    want: list(p.want, 12, 30).map(w => w.toLowerCase()).filter(w => LIFE.includes(w) || INTERESTS.some(i => i.toLowerCase() === w) || /^[a-z]{3,20}$/.test(w)),
+    notech: p.notech === true || p.notech === 1
   };
 }
 
@@ -222,7 +232,7 @@ function buildMessages(q) {
   const who = q.forWho === "me" ? "the person making the list (a teen or adult)" : "someone the user is shopping for";
   const system = [
     "You suggest gift ideas for a wishlist app used by teens and adults.",
-    "Only suggest gifts that are legal, safe and suitable for ages 13 and up. Never suggest alcohol, tobacco, vaping, weapons, gambling or adult content.",
+    KID_AGES.includes(q.age) ? "The gift is for a young child in the age range given: only suggest gifts that are legal, safe and suitable for that age, with no small parts for children under 3. Never suggest anything for adults." : "Only suggest gifts that are legal, safe and suitable for ages 13 and up. Never suggest alcohol, tobacco, vaping, weapons, gambling or adult content.",
     "Use generic product types only. Never use brand, company, franchise, character or trademarked product names in any field.",
     "Never include any person's name in any field.",
     "Keep every idea gender neutral. Never guess the person's gender or pick items because of one; only suggest items usually marketed to one gender when the user's own details or chosen gender lean ask for them.",
@@ -936,7 +946,10 @@ function mapMessages(items) {
 "lasting": 0 to 4 (0 used up fast like food, a candle or a one-time kit, 4 lasts for years),
 "outdoor": 0 to 4 (0 indoors, 4 outdoors),
 "skill": 0 to 4 (0 anyone can enjoy it right away, 4 needs real skill or practice),
-"ints": up to 3 interests it fits, from: ${INTERESTS.join(", ")}}.
+"ints": up to 3 interests it fits, from: ${INTERESTS.join(", ")},
+"ages": who it suits, any of baby, toddler, preschool, kid, teen, adult (baby, toddler and preschool only when it is safe for that age),
+"notech": 1 if it has no screen, battery or electronics else 0, "exp": 1 if it is an experience, class, ticket, trip or subscription else 0,
+"life": up to 2 of: ${LIFE.join(", ")}, "kind": 1 to 3 lowercase words naming what it basically is, shared by near repeats}.
 
 Gift ideas:
 ${list}` }
@@ -956,6 +969,12 @@ function parseFactors(out, items) {
     for (const k of MAP_FACTORS) f[k] = z(o[k]);
     const ints = (Array.isArray(o.ints) ? o.ints : String(o.ints || "").split(/[,;]/)).map(x => String(x).trim());
     f.ints = INTERESTS.filter(x => ints.some(y => y.toLowerCase() === x.toLowerCase())).slice(0, 3);
+    const arr = v => (Array.isArray(v) ? v : String(v || "").split(/[,;]/)).map(x => String(x).trim().toLowerCase());
+    const ages = AGE_BANDS.filter(a => arr(o.ages).includes(a));
+    // The newer fields only come with an answer in the newer shape (one that has ages), so older answers keep their shape.
+    if (ages.length) { f.ages = ages; f.notech = b(o.notech); f.exp = b(o.exp); f.life = LIFE.filter(x => arr(o.life).includes(x)).slice(0, 2); }
+    const kind = String(o.kind || "").toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim().split(" ").slice(0, 3).join(" ");
+    if (kind.length >= 3) f.kind = kind;
     got.set(i, f);
   }
   return [...got].map(([i, f]) => ({ ...items[i], f }));
@@ -996,6 +1015,7 @@ async function poolList(db) {
   const put = (key, r) => { const a = seeds[key] || (seeds[key] = []); if (a.length < 12 && !brandRe.test(r.title)) a.push([r.title, r.category, r.k, r.c]); };
   for (const r of rows) { put((r.age || "") + "|" + (r.budget || ""), r); put((r.age || "") + "|", r); put("|" + (r.budget || ""), r); }
   base.seeds = seeds;
+  base.votes = await agreedVotes(db);
   return base;
 }
 
@@ -1052,9 +1072,9 @@ async function findingStatements(db, raw, day) {
 // phones reported as unmatched. Leaves GAP_MARGIN neurons for live rounds, and stops when the day's use
 // isn't known.
 const DAILY_NEURONS = 10000;
-function gapMessages(term) {
-  return [{ role: "system", content: "You suggest gift ideas for a wishlist app used by teens and adults. Only gifts suitable for ages 13 and up; never alcohol, tobacco, vaping, weapons, gambling or adult content. Generic product types only: never brand, company, franchise, character, band, show or trademarked names. Use American English and no dashes. Reply with only a JSON array." },
-    { role: "user", content: `Suggest 8 specific, buyable gifts for someone who loves ${term}. If that is a show, game, band or brand, suggest generic things a fan of its themes would enjoy, without its name. Each element: {"title": generic product name under 50 characters in sentence case, "category": one of ${CATS.join(", ")}, "lo": low price in whole US dollars, "hi": high price, "why": one reason under 14 words, "search": a generic store search phrase}.` }];
+function gapMessages(term, young) {
+  return [{ role: "system", content: (young ? "You suggest gift ideas for a wishlist app. These gifts are for a young child: only gifts safe and suitable for that age, with no small parts for children under 3; never" : "You suggest gift ideas for a wishlist app used by teens and adults. Only gifts suitable for ages 13 and up; never") + " alcohol, tobacco, vaping, weapons, gambling or adult content. Generic product types only: never brand, company, franchise, character, band, show or trademarked names. Use American English and no dashes. Reply with only a JSON array." },
+    { role: "user", content: `Suggest 8 specific, buyable gifts ${/^for /.test(term) ? term : "for someone who loves " + term}. If that is a show, game, band or brand, suggest generic things a fan of its themes would enjoy, without its name. Each element: {"title": generic product name under 50 characters in sentence case, "category": one of ${CATS.join(", ")}, "lo": low price in whole US dollars, "hi": high price, "why": one reason under 14 words, "search": a generic store search phrase}.` }];
 }
 // What is left of today's free Workers AI after GAP_MARGIN, or null when today's use isn't known.
 async function aiLeft(env) {
@@ -1078,7 +1098,7 @@ async function mapFill(env) {
     if (!items.length) return { ran, scored, reason: "done" };
     const model = env.MAP_MODEL || BACKUP_MODEL;
     let got = [];
-    try { got = parseFactors(await withTime(aiRun(env, "map", model, { messages: mapMessages(items), max_tokens: 2400, temperature: 0.1 }), num(env.AI_TIMEOUT_MS, 20000)), items); }
+    try { got = parseFactors(await withTime(aiRun(env, "map", model, { messages: mapMessages(items), max_tokens: 3600, temperature: 0.1 }), num(env.AI_TIMEOUT_MS, 20000)), items); }
     catch (e) { if (/4006|allocation|5035|paid/i.test(String(e && e.message))) break; }
     ran++;
     if (!got.length) break;
@@ -1098,57 +1118,302 @@ async function gapFill(env) {
   const max = Math.min(num(env.GAP_TERMS, 6), Math.floor(left / per));
   if (max < 1) return { ran: 0, reason: "no_room", left };
   const terms = ((await env.DB.prepare("SELECT term FROM finding_gaps WHERE filled_day = '' AND n >= ?1 ORDER BY n DESC, last_day DESC LIMIT ?2").bind(num(env.GAP_MIN, 2), max).all()).results || []).map(r => r.term);
+  // Room left over: grow the pool where it is thin (an age and interest, or a life stage, with few tagged ideas).
+  const thin = terms.length < max && String(env.THIN_FILL || "on") !== "off" ? await thinTerms(env.DB, max - terms.length) : [];
   const model = env.GAP_MODEL || BACKUP_MODEL;
   let ran = 0;
-  for (const term of terms) {
+  for (const term of [...terms, ...thin.map(t => t.term)]) {
+    const th = thin.find(t => t.term === term);
     let ideas = [];
     try {
-      const out = await withTime(aiRun(env, "gap", model, { messages: gapMessages(term), max_tokens: 900, temperature: 0.6 }), num(env.AI_TIMEOUT_MS, 20000));
+      const out = await withTime(aiRun(env, "gap", model, { messages: gapMessages(term, th && th.young), max_tokens: 900, temperature: 0.6 }), num(env.AI_TIMEOUT_MS, 20000));
       ideas = parseIdeas(out, { n: 8, beta: true, notes: "", quiz: [], ints: [], seen: [], cut: [], kept: [], top: [], budget: "any" });
     } catch (e) { if (/4006|allocation|5035|paid/i.test(String(e && e.message))) break; continue; }
     ran++;
     const st = ideas.map(i => env.DB.prepare("INSERT OR IGNORE INTO gap_ideas (key, term, title, category, lo, hi, why, day) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)").bind(ideaKey(i.title), term, i.title, i.category, i.lo, i.hi, i.why, day));
-    st.push(env.DB.prepare("UPDATE finding_gaps SET filled_day = ?2 WHERE term = ?1").bind(term, day));
+    st.push(th ? env.DB.prepare("INSERT INTO finding_gaps (term, n, last_day, filled_day) VALUES (?1, 0, ?2, ?2) ON CONFLICT(term) DO UPDATE SET filled_day = ?2").bind(term, day)
+      : env.DB.prepare("UPDATE finding_gaps SET filled_day = ?2 WHERE term = ?1").bind(term, day));
     await runAll(env.DB, st);
   }
-  return { ran, terms };
+  return { ran, terms, thin: thin.map(t => t.term) };
+}
+// Where the tagged pool is thinnest: each age band with each interest, and each life stage for adults.
+// Terms already filled once are skipped, so each night moves on to the next thin spot.
+const AGE_WORDS = { baby: "a baby under 1", toddler: "a toddler aged 1 to 2", preschool: "a preschooler aged 3 to 5", kid: "a kid aged 6 to 12", teen: "a teen", adult: "an adult" };
+async function thinTerms(db, max) {
+  const all = { ...TAGS };
+  try { for (const r of (await db.prepare("SELECT key, f FROM idea_factors LIMIT 4000").all()).results || []) { if (all[r.key]) continue; try { const f = JSON.parse(r.f); if (f.ages) all[r.key] = { a: f.ages, i: f.ints || [], l: f.life || [] }; } catch (e) {} } } catch (e) {}
+  const done = new Set(((await db.prepare("SELECT DISTINCT term FROM gap_ideas").all()).results || []).map(r => r.term));
+  try { for (const r of (await db.prepare("SELECT term FROM finding_gaps WHERE filled_day != ''").all()).results || []) done.add(r.term); } catch (e) {}
+  const count = test => Object.values(all).filter(test).length;
+  const out = [];
+  for (const a of AGE_BANDS) for (const i of INTERESTS) {
+    if (KID_AGES.includes(a) && /^(Cars|Beauty|Jewelry|Coffee and tea|Self-care)$/.test(i)) continue;
+    if ((a === "baby" || a === "toddler") && !/^(Music|Books|Outdoors|Puzzles|Art|Pets|Travel|Room setup|Sports)$/.test(i)) continue;
+    if (a === "preschool" && /^(Tech|Gaming)$/.test(i)) continue;
+    const term = i + ", for " + AGE_WORDS[a];
+    if (done.has(term)) continue;
+    const n = count(t => t.a && t.a.includes(a) && t.i && t.i.includes(i));
+    if (n < 3) out.push({ term, n, young: KID_AGES.includes(a) });
+  }
+  for (const l of LIFE) {
+    const term = "for a " + l;
+    if (done.has(term)) continue;
+    const n = count(t => t.l && t.l.includes(l));
+    if (n < 4) out.push({ term, n, young: false });
+  }
+  return out.sort((x, y) => x.n - y.n).slice(0, Math.max(0, max));
 }
 
 
 // Server ranking without AI, for phones too slow for the on-phone matcher: scores the pool by interest
 // tags that the gift map agrees with, words shared with what they kept or told us, and what others kept.
+/* ---------- starter ideas (written by hand, not from anyone's rounds) ----------
+   Broad gift ideas for ages and interests the saved pool barely covered: babies, toddlers, preschoolers,
+   kids, new parents, cooks, music and theater fans, readers, grad students and travelers. They carry no
+   counts, so they never pass as ideas people kept; /rank marks them "seed". Prices are typical US ranges.
+   Each row: title, category, lo, hi, interests, ages ("13+" means teen and up, "18+" adults). */
+const KID_AGES = ["baby", "toddler", "preschool", "kid"];
+const SEED_ROWS = [
+  // Babies (under 1)
+  ["Soft fabric sensory book", "Books", 12, 25, "Books", "baby"],
+  ["High-contrast board book set", "Books", 10, 25, "Books", "baby"],
+  ["Wooden rattle and teether set", "Other", 12, 30, "Crafts,Music", "baby"],
+  ["Baby play gym with hanging toys", "Room", 40, 120, "Room setup", "baby"],
+  ["Organic cotton swaddle blankets", "Room", 20, 50, "Self-care,Room setup", "baby"],
+  ["Hand-knit baby blanket", "Room", 30, 90, "Crafts", "baby,toddler"],
+  ["Baby memory book", "Books", 20, 40, "Books,Crafts", "baby"],
+  ["Stroller clip-on toys", "Other", 10, 20, "Travel", "baby"],
+  ["Baby bath toy set", "Other", 10, 25, "Self-care", "baby,toddler"],
+  ["Baby carrier for walks", "Outdoors", 40, 150, "Outdoors,Travel", "baby"],
+  ["Wooden stacking cups", "Other", 8, 18, "Puzzles", "baby,toddler"],
+  ["Musical shaker and drum set", "Music", 15, 35, "Music", "baby,toddler"],
+  ["Portable travel high chair", "Other", 30, 70, "Travel,Cooking", "baby,toddler"],
+  ["Wooden push walker with blocks", "Sports", 40, 90, "Sports,Making", "baby,toddler"],
+  // Toddlers (1 to 2)
+  ["Wooden shape sorter", "Other", 15, 30, "Puzzles", "toddler"],
+  ["Chunky wooden puzzle set", "Other", 15, 30, "Puzzles", "toddler,preschool"],
+  ["Personalized wooden name puzzle", "Other", 25, 60, "Puzzles,Crafts", "toddler,preschool"],
+  ["Wooden stacking rainbow", "Art", 20, 50, "Puzzles,Art", "toddler,preschool"],
+  ["Wooden busy board", "Making", 25, 60, "Making,Puzzles", "toddler"],
+  ["Pull-along wooden toy", "Other", 15, 35, "Pets", "toddler"],
+  ["Ride-on push toy", "Sports", 30, 80, "Sports,Outdoors", "toddler"],
+  ["Board book library", "Books", 20, 45, "Books", "toddler"],
+  ["Toddler music instrument set", "Music", 20, 45, "Music", "toddler,preschool"],
+  ["Washable crayons and paper roll", "Art", 12, 30, "Art,Crafts", "toddler,preschool"],
+  ["Water play table", "Outdoors", 40, 100, "Outdoors", "toddler,preschool"],
+  ["Sandbox toy set", "Outdoors", 15, 30, "Outdoors", "toddler,preschool"],
+  ["Play tunnel", "Sports", 20, 45, "Sports,Room setup", "toddler,preschool"],
+  ["Animal figurine set", "Other", 15, 35, "Pets", "toddler,preschool"],
+  ["Toddler backpack with their name", "Style", 20, 40, "Travel,Style", "toddler,preschool"],
+  ["Magnetic drawing board", "Art", 12, 25, "Art,Travel", "toddler,preschool"],
+  ["Travel booster seat", "Other", 25, 50, "Travel,Cooking", "toddler,preschool"],
+  ["Kitchen helper tower", "Food", 80, 200, "Cooking", "toddler,preschool"],
+  // Preschoolers (3 to 5)
+  ["Outdoor mud kitchen", "Outdoors", 80, 200, "Outdoors,Cooking", "toddler,preschool"],
+  ["Wooden play kitchen", "Food", 80, 200, "Cooking", "preschool"],
+  ["Wooden play food set", "Food", 20, 50, "Cooking", "toddler,preschool"],
+  ["Baby doll with care set", "Other", 25, 60, "Friends and parties,Pets", "toddler,preschool"],
+  ["Diverse doll family set", "Other", 25, 60, "Friends and parties,Room setup", "preschool,kid"],
+  ["Wooden dollhouse", "Room", 60, 180, "Room setup,Crafts", "preschool,kid"],
+  ["Dress-up costume trunk", "Style", 30, 70, "Style,Movies and shows", "preschool,kid"],
+  ["Puppet theater with puppets", "Other", 30, 80, "Movies and shows,Crafts", "preschool,kid"],
+  ["Magnetic tile building set", "Making", 30, 90, "Making,Puzzles", "preschool,kid"],
+  ["Wooden train set", "Making", 40, 120, "Making,Travel", "toddler,preschool"],
+  ["Balance bike", "Sports", 50, 150, "Sports,Outdoors", "toddler,preschool"],
+  ["Three-wheel kids scooter", "Sports", 40, 90, "Sports,Outdoors", "preschool"],
+  ["Kids gardening set with seeds", "Outdoors", 20, 45, "Outdoors,Space and science", "preschool,kid"],
+  ["Bug catching kit with magnifier", "Outdoors", 15, 35, "Outdoors,Space and science,Pets", "preschool,kid"],
+  ["First board game for little kids", "Other", 15, 30, "Puzzles,Friends and parties", "preschool"],
+  ["Picture book bundle", "Books", 25, 60, "Books", "toddler,preschool"],
+  ["Personalized storybook", "Books", 25, 45, "Books", "toddler,preschool,kid"],
+  ["Play dough tool set", "Art", 15, 35, "Crafts,Art", "toddler,preschool"],
+  ["Kids craft kit", "Art", 15, 40, "Crafts,Art", "preschool,kid"],
+  ["Kids play tent", "Room", 40, 100, "Room setup,Outdoors", "toddler,preschool,kid"],
+  ["Stuffed animal vet kit", "Other", 20, 40, "Pets", "preschool"],
+  // Kids (6 to 12)
+  ["Science experiment kit", "Science", 25, 60, "Space and science", "kid"],
+  ["Kids telescope", "Science", 50, 150, "Space and science,Outdoors", "kid"],
+  ["Rock tumbler kit", "Science", 60, 100, "Space and science,Making", "kid"],
+  ["Snap-together electronics kit", "Science", 30, 70, "Tech,Making,Space and science", "kid"],
+  ["Build-your-own robot kit", "Making", 30, 90, "Tech,Making", "kid"],
+  ["Brick building set", "Making", 25, 100, "Making,Puzzles", "kid"],
+  ["Chapter book box set", "Books", 25, 60, "Books", "kid"],
+  ["Graphic novel series set", "Books", 30, 70, "Books,Movies and shows", "kid"],
+  ["Kids cookbook with real tools", "Food", 25, 50, "Cooking", "kid"],
+  ["Art supply set in a case", "Art", 25, 60, "Art", "kid"],
+  ["Family board game", "Other", 20, 45, "Puzzles,Friends and parties", "kid,13+"],
+  ["Kids ukulele", "Music", 30, 70, "Music", "kid"],
+  ["Kids binoculars", "Outdoors", 20, 45, "Outdoors,Space and science", "kid"],
+  ["Junior detective kit", "Other", 20, 40, "Puzzles,Movies and shows", "kid"],
+  ["Kids sleeping bag", "Outdoors", 30, 60, "Outdoors,Travel", "kid"],
+  ["Magic tricks kit", "Other", 20, 40, "Movies and shows,Friends and parties", "kid"],
+  ["Origami kit", "Art", 10, 25, "Crafts,Art", "kid,13+"],
+  ["Roller skates", "Sports", 40, 90, "Sports", "kid"],
+  ["Kids walkie-talkies", "Outdoors", 25, 50, "Outdoors,Friends and parties", "kid"],
+  // New parents
+  ["Baby milestone photo frame", "Room", 20, 45, "Room setup,Crafts", "18+"],
+  ["Cozy robe", "Style", 40, 90, "Self-care", "18+"],
+  ["Handheld massager", "Other", 40, 100, "Self-care", "18+"],
+  ["Insulated coffee tumbler", "Food", 20, 40, "Coffee and tea,Travel", "13+"],
+  // Cooks and Italian food fans
+  ["Hand-crank pasta maker", "Food", 40, 100, "Cooking", "18+"],
+  ["Pasta drying rack", "Food", 15, 30, "Cooking", "18+"],
+  ["Ravioli stamp and cutter set", "Food", 15, 30, "Cooking", "18+"],
+  ["Italian cookbook", "Books", 20, 40, "Cooking,Books", "18+"],
+  ["Olive oil tasting set", "Food", 30, 70, "Cooking", "18+"],
+  ["Pasta sauce and spice sampler", "Food", 25, 60, "Cooking", "18+"],
+  ["Fresh pasta making class", "Experiences", 60, 150, "Cooking,Friends and parties", "18+"],
+  ["Stovetop espresso maker", "Food", 25, 50, "Coffee and tea,Cooking", "18+"],
+  ["Cheese board and knife set", "Food", 30, 70, "Cooking,Friends and parties", "18+"],
+  // Music fans
+  ["Concert tickets for a favorite artist", "Experiences", 60, 250, "Music,Friends and parties", "13+"],
+  ["Hi-fi concert earplugs", "Music", 20, 40, "Music", "13+"],
+  ["Vinyl record of a favorite album", "Music", 25, 40, "Music", "13+"],
+  ["Band poster art print", "Room", 20, 50, "Music,Room setup", "13+"],
+  ["Concert ticket display frame", "Room", 25, 50, "Music,Room setup", "13+"],
+  ["Record player", "Music", 100, 300, "Music", "13+"],
+  ["Beginner DJ controller", "Music", 150, 300, "Music,Tech", "13+"],
+  // Readers
+  ["Special edition hardcover of a favorite novel", "Books", 30, 80, "Books", "13+"],
+  ["Horror novel box set", "Books", 30, 70, "Books", "18+"],
+  ["Fantasy series box set", "Books", 40, 100, "Books", "13+"],
+  ["Book subscription box", "Books", 20, 40, "Books", "13+"],
+  ["Custom library embosser", "Books", 25, 50, "Books,Crafts", "18+"],
+  ["Bookish candle", "Room", 15, 35, "Books,Self-care", "13+"],
+  ["Audiobook subscription", "Books", 15, 30, "Books,Travel", "13+"],
+  ["Fantasy map art print", "Room", 20, 60, "Books,Room setup", "13+"],
+  // Theater fans
+  ["Theater tickets to a touring show", "Experiences", 60, 250, "Movies and shows,Friends and parties", "13+"],
+  ["Cast recording on vinyl", "Music", 25, 40, "Movies and shows,Music", "13+"],
+  ["Playbill display binder", "Room", 20, 40, "Movies and shows,Crafts", "13+"],
+  ["Theater history coffee table book", "Books", 30, 60, "Movies and shows,Books", "18+"],
+  ["Musical theater trivia game", "Other", 20, 35, "Movies and shows,Friends and parties", "13+"],
+  // Grad students
+  ["Noise-canceling headphones", "Tech", 80, 300, "Tech,Travel,Music", "13+"],
+  ["Ergonomic laptop stand", "Tech", 25, 60, "Tech,Room setup", "13+"],
+  ["Nice fountain pen", "Art", 30, 100, "Art,Books", "18+"],
+  ["Desk organizer set", "Room", 20, 50, "Room setup", "13+"],
+  // Travelers
+  ["Packing cubes set", "Other", 20, 40, "Travel", "13+"],
+  ["Universal travel adapter", "Tech", 20, 40, "Travel,Tech", "13+"],
+  ["Leather passport holder", "Style", 20, 50, "Travel,Style", "18+"],
+  ["Scratch-off world map", "Room", 25, 50, "Travel,Room setup", "13+"],
+  ["Guidebook for their next trip", "Books", 15, 30, "Travel,Books", "13+"],
+  ["Compact travel umbrella", "Other", 20, 40, "Travel", "13+"],
+  ["Weekender bag", "Style", 50, 150, "Travel,Style", "18+"],
+  ["Memory foam travel pillow", "Other", 20, 45, "Travel,Self-care", "13+"],
+  ["Show tickets on their next trip", "Experiences", 80, 250, "Travel,Movies and shows", "13+"]
+];
+const SEED_AGES = { "13+": ["teen", "young", "adult", "mid", "older"], "18+": ["young", "adult", "mid", "older"] };
+const SEEDS = SEED_ROWS.map(([t, c, lo, hi, ints, ages]) => ({ k: ideaKey(t), t, c, lo, hi, shown: 0, kept: 0, top: 0, cut: 0, ints: [],
+  seed: 1, sints: ints.split(","), ages: ages.split(",").flatMap(a => SEED_AGES[a] || [a]) }));
+// The pool with starter ideas added (a saved idea with the same key wins).
+function withSeeds(data) {
+  const have = new Set(data.pool.map(p => p.k));
+  return { ...data, pool: [...data.pool, ...SEEDS.filter(s => !have.has(s.k))] };
+}
+
 const GEN_RE = /makeup|lip gloss|nail polish|nail care|curling|straighten|hair dryer|earring|necklace|bracelet|stackable ring|jewelry|perfume|cologne|beard|shav|scrunchie|claw clip|crossbody|legging|gua sha|nail salon/;
 const FEM_RE = /makeup|lip gloss|nail polish|nail care|curling|straighten|hair dryer|earring|necklace|bracelet|stackable ring|jewelry|perfume|scrunchie|claw clip|crossbody|legging|gua sha|nail salon/;
 const MASC_RE = /beard|shav|cologne/;
+const BROAD_LIFE = ["reader", "traveler", "cook", "music fan", "foodie", "student"];
+const AGE_BANDS = ["baby", "toddler", "preschool", "kid", "teen", "adult"];
+const band = a => KID_AGES.includes(a) || a === "teen" ? a : a ? "adult" : "";
+// An idea's tags: the hand tags (tags.js), else the nightly AI's, else what opted-in beta devices agreed on
+// (interests only). Returns null when nothing is known yet.
+function tagOf(data, p) {
+  const t = TAGS[p.k]; if (t) return t;
+  const f = (data.f && data.f[p.k]) || null;
+  if (f && Array.isArray(f.ages) && f.ages.length) return { a: f.ages, i: f.ints || [], k: f.kind || "", nt: f.notech ? 1 : 0, x: f.exp ? 1 : 0, l: f.life || [] };
+  if (p.seed) return { a: [...new Set(p.ages.map(band))], i: p.sints, k: "" };
+  if (f && Array.isArray(f.age)) return { a: [f.age[0] ? "kid" : "", f.age[1] ? "teen" : "", f.age[2] ? "adult" : ""].filter(Boolean), i: f.ints || [], k: "" };
+  const v = data.votes && data.votes[p.k];
+  return v ? { a: null, i: v, k: "" } : null;
+}
+// What kind of thing an idea is, so a round never holds two of a kind: its kind tag, else its last two title words.
+const kindOf = (t, title) => (t && t.k) || [...titleWords(title)].slice(-2).join(" ");
 function rankPool(data, q, n) {
   const own = titleWords([q.notes, ...q.quiz, ...q.kept, ...(q.top || [])].join(" "));
   const cutW = (q.cut || []).map(titleWords), seen = new Set([...q.seen, ...q.kept, ...q.cut].map(ideaKey));
+  const cutKinds = new Set((q.cut || []).map(c => TAGS[ideaKey(c)]).filter(Boolean).map(t => t.k));
+  const seenKinds = new Set(q.seen.map(c => TAGS[ideaKey(c)]).filter(Boolean).map(t => t.k));
+  const want = q.want || [], wantInts = INTERESTS.filter(i => want.includes(i.toLowerCase()) && !q.ints.includes(i));
+  const wantLife = want.filter(w => LIFE.includes(w)), wantWords = want.filter(w => !LIFE.includes(w) && !INTERESTS.some(i => i.toLowerCase() === w));
   const maxB = q.budget === "any" || q.budget === "9999" ? Infinity : BUDGETS[q.budget];
+  const qb = band(q.age);
   const scored = [];
   for (const p of data.pool) {
     if (seen.has(p.k) || brandRe.test(p.t) || p.lo > maxB || p.hi > maxB || (q.budget === "9999" && p.hi < 150)) continue;
     // Gendered gifts only when the lean (or an interest like Jewelry or Beauty) asks for them, as in the app.
     const low = p.t.toLowerCase();
     if (GEN_RE.test(low) && !((q.lean === "fem" && FEM_RE.test(low)) || (q.lean === "masc" && MASC_RE.test(low)) || (/jewel|necklace|earring|bracelet|ring/.test(low) && q.ints.includes("Jewelry")) || (p.c === "Beauty" && q.ints.some(i => i === "Beauty" || i === "Self-care")))) continue;
-    const f = data.f[p.k] || {}, fi = Array.isArray(f.ints) ? f.ints : [];
-    const tw = titleWords(p.t);
+    const t = tagOf(data, p), a = t && t.a;
+    // Ages are a hard filter: an idea only goes to the ages it is tagged for. Untagged ideas never go to kids
+    // under 13, and with no age given, ideas only for young kids are left out.
+    if (qb) { if (a ? !a.includes(qb) : KID_AGES.includes(qb)) continue; }
+    else if (a && a.length && a.every(x => KID_AGES.includes(x))) continue;
+    if (q.notech && !(t && t.nt)) continue;
+    const f = (data.f && data.f[p.k]) || {};
+    const fi = t ? t.i || [] : Array.isArray(f.ints) ? f.ints : [];
+    const tw = titleWords(p.t), kw = t && t.k ? titleWords(t.k) : new Set();
     let s = 0;
     for (const i of q.ints) { if (fi.includes(i)) s += 3; else if (p.ints.includes(i)) s += 0.5; }
+    for (const i of wantInts) if (fi.includes(i)) s += 2;
+    // A specific life stage ("horror fan", "new parent") says more than a broad one ("reader", "traveler").
+    for (const l of wantLife) if (t && t.l && t.l.includes(l)) s += BROAD_LIFE.includes(l) ? 1.5 : 4;
+    for (const w of wantWords) if (tw.has(w) || kw.has(w)) s += 2.5;
     for (const w of tw) if (own.has(w)) s += 2;
     for (const c of cutW) { let k = 0; for (const w of tw) if (c.has(w)) k++; if (k >= 2 || (k === 1 && tw.size === 1)) s -= 6; }
+    if (t && t.k && cutKinds.has(t.k)) s -= 6;
+    if (t && t.k && seenKinds.has(t.k)) s -= 1.5;
     s += (p.kept + 2 * p.top - p.cut) / (p.kept + p.top + p.cut + 4);
     if (q.age === "teen" && f.age && f.age[1] === 0) s -= 1;
-    if (s > 0.5) scored.push([s + Math.random() * 0.3, p]);
+    if (s > 0.5) scored.push([s + Math.random() * 0.3, p, kindOf(t, p.t)]);
   }
   scored.sort((a, b) => b[0] - a[0]);
-  const cats = {}, cap = catCap(n), out = [];
-  for (const [, p] of scored) {
+  const cats = {}, kinds = new Set(), cap = catCap(n), out = [];
+  for (const [, p, kind] of scored) {
     if (out.length >= n) break;
-    if ((cats[p.c] || 0) >= cap) continue;
-    cats[p.c] = (cats[p.c] || 0) + 1;
-    out.push({ title: p.t, category: p.c, lo: p.lo, hi: p.hi });
+    if ((cats[p.c] || 0) >= cap || kinds.has(kind)) continue;
+    cats[p.c] = (cats[p.c] || 0) + 1; kinds.add(kind);
+    out.push(p.seed ? { title: p.t, category: p.c, lo: p.lo, hi: p.hi, seed: 1 } : { title: p.t, category: p.c, lo: p.lo, hi: p.hi });
   }
   return out;
+}
+
+/* ---------- tagging by opted-in beta devices ----------
+   A device that turned on "Help improve Wishwell" asks for a few public idea titles that have no tags yet,
+   scores them against the interests with its own text model while idle, and sends back only the interests
+   it picked. An interest counts once 3 votes agree and at least 60% of the devices that looked at that idea
+   picked it, so one bad device can't change the pool. Votes are limited per network. */
+const VOTE_TABLES = ["CREATE TABLE IF NOT EXISTS tag_votes (key TEXT NOT NULL, value TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (key, value))",
+  "CREATE TABLE IF NOT EXISTS tag_subs (key TEXT PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0)"];
+async function agreedVotes(db) {
+  const out = {};
+  try {
+    const rows = (await db.prepare("SELECT v.key AS key, v.value AS value FROM tag_votes v JOIN tag_subs s ON s.key = v.key WHERE v.n >= 3 AND v.n * 5 >= s.n * 3").all()).results || [];
+    for (const r of rows) (out[r.key] = out[r.key] || []).push(r.value);
+  } catch (e) {}
+  return out;
+}
+async function tagWork(db) {
+  await runAll(db, VOTE_TABLES.map(q => db.prepare(q)));
+  const rows = (await db.prepare(`SELECT i.key AS k, i.title AS t, i.category AS c FROM ideas i LEFT JOIN idea_factors f ON f.key = i.key
+      LEFT JOIN tag_subs s ON s.key = i.key WHERE i.shown > 0 AND f.key IS NULL AND COALESCE(s.n, 0) < 8 ORDER BY RANDOM() LIMIT 30`).all()).results || [];
+  return rows.filter(r => !TAGS[r.k]).slice(0, 12);
+}
+function voteStatements(db, raw) {
+  const st = [], done = new Set();
+  for (const v of (Array.isArray(raw && raw.votes) ? raw.votes : []).slice(0, 12)) {
+    const k = ideaKey(v && v.k);
+    if (!k || done.has(k) || TAGS[k]) continue;
+    done.add(k);
+    const ints = INTERESTS.filter(i => Array.isArray(v.i) && v.i.includes(i)).slice(0, 3);
+    st.push(db.prepare("INSERT INTO tag_subs (key, n) SELECT ?1, 1 WHERE EXISTS (SELECT 1 FROM ideas WHERE key = ?1) ON CONFLICT(key) DO UPDATE SET n = n + 1").bind(k));
+    for (const i of ints) st.push(db.prepare("INSERT INTO tag_votes (key, value, n) SELECT ?1, ?2, 1 WHERE EXISTS (SELECT 1 FROM ideas WHERE key = ?1) ON CONFLICT(key, value) DO UPDATE SET n = n + 1").bind(k, i));
+  }
+  return st;
 }
 
 // Swipe links. A deck is up to 24 generic titles with categories; votes are 1 (like) or 0 (pass) per card.
@@ -1282,7 +1547,7 @@ async function nodeHandle(request, env, path) {
 /* ---------- handler ---------- */
 export default {
   // For tests only; not used by Cloudflare.
-  _test: { nodeTerm, NODE_BAD, rankPool, poolList, findingStatements, gapFill, mapFill, aiLeft, gapTerm, cleanDeck, wildCount, catCap, properNames, mapItems, mapMessages, parseFactors, mapList, MAP_TABLE, cleanLog, logStatements, crowdCategories, closeness, cleanCode, listCodes, cleanHit, crowdHints, genericKind, readPayload, buildMessages, parseIdeas, poolRecord, poolStatements, signalStatements, ideaKey, network, reserve, windows, parsePhoto, photoMessages },
+  _test: { nodeTerm, NODE_BAD, rankPool, withSeeds, thinTerms, tagOf, voteStatements, tagWork, agreedVotes, poolList, findingStatements, gapFill, mapFill, aiLeft, gapTerm, cleanDeck, wildCount, catCap, properNames, mapItems, mapMessages, parseFactors, mapList, MAP_TABLE, cleanLog, logStatements, crowdCategories, closeness, cleanCode, listCodes, cleanHit, crowdHints, genericKind, readPayload, buildMessages, parseIdeas, poolRecord, poolStatements, signalStatements, ideaKey, network, reserve, windows, parsePhoto, photoMessages },
 
   async scheduled(event, env, ctx) {
     ctx.waitUntil(gapFill(env).catch(() => {}).then(() => mapFill(env)).catch(() => {}));
@@ -1322,7 +1587,7 @@ export default {
     }
     if (request.method !== "POST") return reply({ error: "use_post" }, 405);
     if (appOrigin && !(path === "/verify" || path === "/signal" || path === "/log" || path === "/map" || path.startsWith("/codes") || (path === "/" && request.headers.get("x-pass-key")))) return reply({ error: "origin_not_allowed" }, 403);
-    if (path !== "/" && path !== "/verify" && path !== "/signal" && path !== "/photo" && path !== "/waitlist" && path !== "/hit" && path !== "/log" && path !== "/codes" && path !== "/codes/add" && path !== "/codes/vote" && path !== "/map" && path !== "/map/score" && path !== "/reward" && path !== "/pool" && path !== "/rank" && path !== "/findings" && !/^\/swipe\/(new|get|vote|votes)$/.test(path)) return reply({ error: "not_found" }, 404);
+    if (path !== "/" && path !== "/verify" && path !== "/signal" && path !== "/photo" && path !== "/waitlist" && path !== "/hit" && path !== "/log" && path !== "/codes" && path !== "/codes/add" && path !== "/codes/vote" && path !== "/map" && path !== "/map/score" && path !== "/reward" && path !== "/pool" && path !== "/rank" && path !== "/findings" && path !== "/tagwork" && path !== "/tagvotes" && !/^\/swipe\/(new|get|vote|votes)$/.test(path)) return reply({ error: "not_found" }, 404);
 
     const maxBody = path === "/photo" ? MAX_PHOTO_BODY : MAX_BODY;
     const len = Number(request.headers.get("content-length") || 0);
@@ -1485,20 +1750,30 @@ export default {
         try { const { success } = await env.HITS.limit({ key: "rank:" + network(ip) }); if (!success) return reply({ error: "rate_limited" }, 429); } catch (e) {}
       }
       const q = readPayload(raw);
-      return reply({ ideas: rankPool(await poolCached(env.DB), q, Math.min(12, q.n || 8)) }, 200);
+      return reply({ ideas: rankPool(withSeeds(await poolCached(env.DB)), q, Math.min(12, q.n || 8)) }, 200);
     }
 
     /* Beta on-device ranking: /pool downloads the idea pool with its scores and seeds; /findings takes what
        the phone noticed (near repeats, unmatched words, which word picked which idea); /swipe/new stores a
        swipe deck and /swipe/votes reads its swipes back to the giver's phone. Beta code only. */
-    if (path === "/pool" || path === "/rank" || path === "/findings" || path === "/swipe/new" || path === "/swipe/votes") {
+    if (path === "/pool" || path === "/rank" || path === "/findings" || path === "/swipe/new" || path === "/swipe/votes" || path === "/tagwork" || path === "/tagvotes") {
       if (!beta) return reply({ error: "beta_code_required" }, 429);
       if (!env.DB) return reply({ error: "not_set_up" }, 429);
       if (env.HITS && typeof env.HITS.limit === "function") {
         try { const { success } = await env.HITS.limit({ key: "beta:" + network(ip) }); if (!success) return reply({ error: "rate_limited" }, 429); } catch (e) {}
       }
-      if (path === "/pool") return reply(await poolList(env.DB), 200);
-      if (path === "/rank") { const q = readPayload(raw); return reply({ ideas: rankPool(await poolList(env.DB), q, q.n) }, 200); }
+      if (path === "/pool") return reply({ ...withSeeds(await poolList(env.DB)), tags: TAGS }, 200);
+      if (path === "/tagwork") return reply({ items: await tagWork(env.DB) }, 200);
+      if (path === "/tagvotes") {
+        if (env.HITS && typeof env.HITS.limit === "function") {
+          try { const { success } = await env.HITS.limit({ key: "tagv:" + network(ip) }); if (!success) return reply({ error: "rate_limited" }, 429); } catch (e) {}
+        }
+        await runAll(env.DB, VOTE_TABLES.map(q => env.DB.prepare(q)));
+        const st = voteStatements(env.DB, raw);
+        if (st.length) await runAll(env.DB, st);
+        return new Response(null, { status: 204, headers: cors });
+      }
+      if (path === "/rank") { const q = readPayload(raw); return reply({ ideas: rankPool(withSeeds(await poolList(env.DB)), q, q.n) }, 200); }
       if (path === "/findings") {
         const st = await findingStatements(env.DB, raw, today());
         if (st.length) later(runAll(env.DB, st));
@@ -1542,7 +1817,7 @@ export default {
       const model = env.MAP_MODEL || BACKUP_MODEL;
       let scored = [];
       try {
-        const out = await withTime(aiRun(env, "map", model, { messages: mapMessages(items), max_tokens: 2400, temperature: 0.1 }), num(env.AI_TIMEOUT_MS, 20000));
+        const out = await withTime(aiRun(env, "map", model, { messages: mapMessages(items), max_tokens: 3600, temperature: 0.1 }), num(env.AI_TIMEOUT_MS, 20000));
         scored = parseFactors(out, items);
       } catch (e) { return reply({ scored: [], error: "ai_failed" }, 200); }
       if (scored.length) await runAll(env.DB, scored.map(it => env.DB.prepare("INSERT OR IGNORE INTO idea_factors (key, title, category, f, model, day) VALUES (?1, ?2, ?3, ?4, ?5, ?6)").bind(it.key, it.t, it.c, JSON.stringify(it.f), model, day)));

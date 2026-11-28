@@ -45,7 +45,8 @@ sql.exec(`INSERT INTO round_ideas (list_id, round, pos, idea_key, title, categor
 assert.equal((await call("/pool", {}, ""))[0], 429);
 let [s, b] = await call("/pool", {});
 assert.equal(s, 200);
-assert.equal(b.pool.length, 3);
+assert.equal(b.pool.filter(p => !p.seed).length, 3);
+assert.ok(b.pool.some(p => p.seed) && b.tags && b.tags["wooden shape sorter"], "starter ideas and their tags come with the pool");
 assert.deepEqual(b.seeds["teen|any"].map(x => x[0]), ["Weather station"]);
 assert.ok(b.f["weather station"]);
 
@@ -70,6 +71,22 @@ assert.equal(aiCalls, 0);
   assert.deepEqual(worker._test.rankPool(d, q, 4).map(i => i.title), ["Knit beanie"]);
   assert.equal(worker._test.rankPool(d, { ...q, lean: "fem" }, 4).length, 2); }
 
+// Starter ideas: toddlers get only ideas made for them; adults and no age never get young-kid ideas.
+[s, b] = await call("/rank", { n: 8, ints: ["Puzzles", "Outdoors"], budget: "200", age: "toddler" }, "");
+assert.equal(s, 200);
+assert.ok(b.ideas.length >= 4 && b.ideas.every(i => i.seed === 1), "toddler ideas are all starter ideas");
+assert.ok(b.ideas.some(i => /wooden|sandbox|water play|ride-on|mud kitchen/i.test(i.title)));
+assert.ok(!b.ideas.some(i => /telescope|weather station/i.test(i.title)));
+for (const age of ["adult", ""]) {
+  [s, b] = await call("/rank", { n: 8, ints: ["Books", "Travel", "Movies and shows"], budget: "any", age }, "");
+  assert.equal(s, 200);
+  assert.ok(b.ideas.length >= 4);
+  assert.ok(!b.ideas.some(i => /kid|toddler|baby|picture book|board book|storybook|puppet/i.test(i.title)), "no young-kid ideas for " + (age || "no age"));
+}
+[s, b] = await call("/rank", { n: 8, ints: ["Cooking"], budget: "75", age: "adult" }, "");
+assert.ok(b.ideas.some(i => /pasta|ravioli|olive oil|espresso|cheese|sauce|cook/i.test(i.title)));
+assert.equal(aiCalls, 0);
+
 // Findings: plain words and brand hashes are kept, a name hash is not.
 const h = w => "h:" + createHash("sha256").update("wishwell-term:" + w).digest("hex").slice(0, 16);
 [s] = await call("/findings", { dups: [["Moon lamp", "Moon phase lamp", 91]], gaps: ["weather", h("bluey"), h("sam"), "Weather!", "x"], m: [["space and science", "Beginner telescope", "kept"], ["cozy", "Weather station", "none"], ["sam", "Weather station", "cut"]] });
@@ -82,6 +99,7 @@ assert.equal(sql.prepare("SELECT kept FROM finding_matches WHERE term = 'space a
 // Gap job: fills words reported twice, within what's left of the day, and logs its use.
 await call("/findings", { gaps: [h("bluey")] });
 sql.exec(`INSERT INTO ai_use (k, n, exp) VALUES ('use:${day}:ideas:x', 9500, 0), ('calls:${day}:ideas:x', 40, 0)`);
+env.THIN_FILL = "off";
 let r = await worker._test.gapFill(env);
 assert.equal(r.ran, 0, "no room left after the margin");
 sql.exec(`UPDATE ai_use SET n = 2000 WHERE k = 'use:${day}:ideas:x'`);
@@ -92,6 +110,30 @@ assert.deepEqual(sql.prepare("SELECT title FROM gap_ideas ORDER BY title").all()
 assert.ok(sql.prepare("SELECT n FROM ai_use WHERE k LIKE 'use:%:gap:%'").get().n >= 30);
 [s, b] = await call("/pool", {});
 assert.ok(b.pool.some(p => p.t === "Cartoon dog plush" && p.gap === "bluey"));
+
+// Thin spots: with room left and no reported words, the job grows the thinnest age and interest pairs,
+// asking for safe gifts when the age is a young child, and never repeats a filled term.
+{ const thin = await worker._test.thinTerms(env.DB, 50);
+  assert.ok(thin.length >= 20 && thin.some(t => t.young) && thin.every(t => t.term.length > 5));
+  assert.ok(!thin.some(t => /^(Cars|Beauty|Jewelry|Tech|Gaming), for a (baby|toddler|preschooler)/.test(t.term)));
+  env.THIN_FILL = "on"; sql.exec(`UPDATE ai_use SET n = 2000 WHERE k = 'use:${day}:ideas:x'`);
+  r = await worker._test.gapFill(env);
+  assert.ok(r.thin.length >= 1 && r.ran >= 1);
+  const again = await worker._test.thinTerms(env.DB, 200);
+  assert.ok(!again.some(t => r.thin.includes(t.term)), "a filled thin spot is not asked again"); }
+
+// Device tagging: untagged ideas go out, votes come back; an interest counts once 3 agree out of most lookers.
+sql.exec(`INSERT INTO ideas (key, title, category, lo_sum, hi_sum, shown, kept, top, cut, first_day, last_day) VALUES ('glow yo yo','Glow yo yo','Other',5,10,1,0,0,0,'${day}','${day}')`);
+[s, b] = await call("/tagwork", {});
+assert.equal(s, 200); assert.ok(b.items.some(i => i.k === "glow yo yo")); assert.ok(!b.items.some(i => i.k === "weather station"), "ideas the gift map scored are skipped");
+assert.equal((await call("/tagwork", {}, ""))[0], 429, "beta only");
+for (let i = 0; i < 2; i++) assert.equal((await call("/tagvotes", { votes: [{ k: "Glow yo yo", i: ["Friends and parties", "Bogus"] }, { k: "Not an idea", i: ["Tech"] }] }))[0], 204);
+assert.deepEqual(await worker._test.agreedVotes(env.DB), {}, "two votes are not enough");
+await call("/tagvotes", { votes: [{ k: "glow yo yo", i: ["Friends and parties"] }] });
+assert.deepEqual(await worker._test.agreedVotes(env.DB), { "glow yo yo": ["Friends and parties"] });
+assert.equal(sql.prepare("SELECT COUNT(*) n FROM tag_subs WHERE key = 'not an idea'").get().n, 0, "votes for unknown ideas are dropped");
+for (let i = 0; i < 3; i++) await call("/tagvotes", { votes: [{ k: "glow yo yo", i: ["Tech"] }] });
+assert.deepEqual(await worker._test.agreedVotes(env.DB), {}, "3 of 6 is not 60 percent");
 
 // Swipe link: the giver stores a deck, the person swipes once without a code, the giver reads it back.
 [s, b] = await call("/swipe/new", { deck: [1, 2, 3, 4, 5, 6].map(i => ({ t: "Idea " + i, c: "Room" })).concat([{ t: "Lego set", c: "Making" }]) });
