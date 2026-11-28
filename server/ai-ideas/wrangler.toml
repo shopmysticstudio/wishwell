@@ -67,6 +67,13 @@ CODES_VOTES_PER_DAY = "60"
 CODES_NET_PER_DAY = "off"
 # "off" stops saving ideas to the pool.
 POOL = "on"
+# D1's free plan allows 5,000,000 rows read a day (resets 00:00 UTC). The idea pool is read once into a
+# snapshot kept in KV and rebuilt at most every POOL_SNAP_HOURS hours (and nightly); /rank, /pool, /map,
+# crowd hints, /tagwork and /node read that. "0" reads the pool live on every request.
+POOL_SNAP_HOURS = "6"
+# Past this many rows read in a UTC day, optional work stops (snapshot rebuilds, crowd hints' live query,
+# /tagwork, /node work). People's rounds keep going on the snapshot and starter ideas.
+READ_BUDGET = "2500000"
 # Leftover-AI gap filling (see [triggers]): "off" turns it off. Neurons kept back for live rounds, about
 # what one word costs, most words a night, and how many phones must report a word first.
 GAP_FILL = "on"

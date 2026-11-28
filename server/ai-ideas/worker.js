@@ -371,7 +371,7 @@ function genericKind(title) {
 
 /* ---------- crowd hints from the idea pool ---------- */
 // What other people kept and cut, to steer a round. Only pool titles and counts are read.
-async function crowdHints(db, q, env) {
+async function crowdHints(db, q, env, snap, live = true) {
   const res = { liked: [], avoid: [], blocked: new Set(), catUp: [], catDown: [] };
   if (!db) return res;
   const mine = new Set([...q.kept, ...q.keptAi, ...q.cut, ...q.seen].map(ideaKey));
@@ -388,7 +388,10 @@ async function crowdHints(db, q, env) {
       ? db.prepare(`SELECT i.title AS title FROM ideas i JOIN idea_tags t ON t.key = i.key WHERE t.tag IN (${tags.map((_, k) => "?" + (k + 1)).join(", ")}) AND i.kept + i.top >= 1 AND i.kept + 2 * i.top > 2 * i.cut GROUP BY i.key ORDER BY SUM(t.n) * (i.kept + 2 * i.top - i.cut) DESC, i.shown DESC LIMIT 20`).bind(...tags)
       : db.prepare("SELECT title FROM ideas WHERE kept + top >= 2 AND kept + 2 * top > 2 * cut ORDER BY kept + 2 * top - cut DESC LIMIT 20");
     const catQ = db.prepare("SELECT category, SUM(kept) + SUM(top) AS pos, SUM(cut) AS neg FROM ideas GROUP BY category");
-    const [cuts, liked, cats] = await withTime(Promise.all([cutQ.all(), likedQ ? likedQ.all() : { results: [] }, catQ.all()]), num(env.CROWD_TIMEOUT_MS, 1500));
+    // With the pool snapshot, the cut list and category totals come from it; only the liked query is live
+    // (and skipped when the day's reads are past the budget).
+    const [cuts, liked, cats] = await withTime(Promise.all([snap ? { results: snap.cuts || [] } : cutQ.all(), likedQ && live ? likedQ.all() : { results: [] },
+      snap ? { results: snap.cats || [] } : catQ.all()]), num(env.CROWD_TIMEOUT_MS, 1500));
     Object.assign(res, crowdCategories((cats && cats.results) || []));
     for (const r of (cuts && cuts.results) || []) {
       const k = ideaKey(r.title);
@@ -1004,15 +1007,17 @@ async function runAll(db, st) {
 /* ---------- beta: on-device ranking (pool download, findings, gap filling, swipe links) ---------- */
 // The pool for the phone: the gift map list, plus ideas the leftover-AI job wrote for unmatched words,
 // plus "seeds": what people of each age group and budget kept most, so round 1 starts from something.
+// A table an older database doesn't have yet reads as empty; any other error (D1 over its limit) stays an error.
+const noTable = p => p.catch(e => { if (/no such table/i.test(String(e && e.message || e))) return { results: [] }; throw e; });
 async function poolList(db) {
   const base = await mapList(db);
-  const gaps = (await db.prepare("SELECT key, term, title, category, lo, hi FROM gap_ideas ORDER BY day DESC LIMIT 400").all()).results || [];
+  const gaps = (await noTable(db.prepare("SELECT key, term, title, category, lo, hi FROM gap_ideas ORDER BY day DESC LIMIT 400").all())).results || [];
   const have = new Set(base.pool.map(p => p.k));
   for (const g of gaps) if (!have.has(g.key)) base.pool.push({ k: g.key, t: g.title, c: g.category, lo: g.lo, hi: g.hi, shown: 0, kept: 0, top: 0, cut: 0, ints: [], gap: g.term });
-  const rows = (await db.prepare(`SELECT r.age AS age, r.budget AS budget, i.title AS title, i.category AS category,
+  const rows = (await noTable(db.prepare(`SELECT r.age AS age, r.budget AS budget, i.title AS title, i.category AS category,
       SUM(i.outcome IN ('kept', 'top')) AS k, SUM(i.outcome = 'cut') AS c
     FROM rounds r JOIN round_ideas i ON i.list_id = r.list_id AND i.round = r.round
-    GROUP BY r.age, r.budget, i.idea_key HAVING k >= 1 AND k > c ORDER BY k - c DESC, k DESC LIMIT 1500`).all()).results || [];
+    GROUP BY r.age, r.budget, i.idea_key HAVING k >= 1 AND k > c ORDER BY k - c DESC, k DESC LIMIT 1500`).all())).results || [];
   const seeds = {};
   const put = (key, r) => { const a = seeds[key] || (seeds[key] = []); if (a.length < 12 && !brandRe.test(r.title)) a.push([r.title, r.category, r.k, r.c]); };
   for (const r of rows) { put((r.age || "") + "|" + (r.budget || ""), r); put((r.age || "") + "|", r); put("|" + (r.budget || ""), r); }
@@ -1021,13 +1026,113 @@ async function poolList(db) {
   return base;
 }
 
-// The pool for /rank on the public site, kept in this worker for a few minutes so each round isn't a full read.
-let POOL_CACHE = null;
-async function poolCached(db, now = Date.now()) {
-  if (POOL_CACHE && now - POOL_CACHE.at < 10 * 60e3) return POOL_CACHE.d;
+/* ---------- D1 reads: a daily meter, a guard and a pool snapshot ----------
+   Cloudflare's free D1 plan allows 5,000,000 rows read a day (it resets at 00:00 UTC); past that every
+   read fails until the reset. So:
+   - Each isolate adds up rows_read from query results and adds them now and then to ai_use
+     "reads:<day>", so every isolate sees the day's total (readsToday).
+   - Past READ_BUDGET (2,500,000 by default) optional reads stop: the pool snapshot isn't rebuilt (the
+     last one is served), crowd hints skip their live query, /tagwork hands out nothing and /node/*
+     answers busy. When a read fails because the day's limit is used up, the same happens until the reset.
+   - The idea pool (the gift map list, gap ideas, age and budget seeds, agreed votes, every pool title,
+     and the crowd's cut list and category totals) is read once into a snapshot kept in KV and rebuilt
+     at most every POOL_SNAP_HOURS hours (and by the nightly job). /rank, /pool, /map, crowd hints,
+     /tagwork and /node read the snapshot, and check only the few keys they need against D1.
+     POOL_SNAP_HOURS = 0 (or unset) reads the pool live each time, as tests and local runs do. */
+const RD = { day: "", pend: 0, total: 0, at: 0, blocked: "" };
+const readLimitErr = e => /7500|rows? read|row read|daily limit|exceeded/i.test(String(e && e.message || e));
+function meter(r) { const n = Number(r && r.meta && r.meta.rows_read); if (n > 0) RD.pend += n; return r; }
+function noteFail(e) { if (readLimitErr(e)) RD.blocked = today(); throw e; }
+function metered(db) {
+  if (!db || db.__m) return db;
+  const wrap = s => ({ __s: s, bind: (...a) => wrap(s.bind(...a)),
+    all: () => s.all().then(meter, noteFail), run: () => s.run().then(meter, noteFail),
+    first: (...a) => s.first(...a).catch(noteFail), raw: (...a) => s.raw(...a).catch(noteFail) });
+  return { __m: true, __db: db, prepare: q => wrap(db.prepare(q)),
+    batch: async st => {
+      if (typeof db.batch !== "function") { const out = []; for (const x of st) out.push(await x.run()); return out; }
+      const r = await db.batch(st.map(x => x.__s || x)).catch(noteFail);
+      for (const x of r || []) meter(x);
+      return r;
+    } };
+}
+async function readsToday(env, force) {
+  const day = today();
+  if (RD.day !== day) Object.assign(RD, { day, pend: 0, total: 0, at: 0, blocked: "" });
+  const db = env.DB && (env.DB.__db || env.DB);
+  if (db && (force || RD.pend >= 20000 || Date.now() - RD.at > 5 * 60e3)) {
+    const add = RD.pend; RD.pend = 0; RD.at = Date.now();
+    try {
+      await ensureUseTable(db);
+      const r = add > 0
+        ? await db.prepare("INSERT INTO ai_use (k, n, exp) VALUES (?1, ?2, ?3) ON CONFLICT(k) DO UPDATE SET n = ai_use.n + excluded.n RETURNING n").bind("reads:" + day, add, Math.floor(Date.now() / 1000) + 40 * 86400).first()
+        : await db.prepare("SELECT n FROM ai_use WHERE k = ?1").bind("reads:" + day).first();
+      if (r) RD.total = Number(r.n) || 0;
+    } catch (e) { RD.pend += add; if (readLimitErr(e)) RD.blocked = day; }
+  }
+  return RD.total + RD.pend;
+}
+async function readsOk(env) {
+  const n = await readsToday(env);
+  return RD.blocked !== today() && n < num(env.READ_BUDGET, 2500000);
+}
+
+// Everything the pool readers need, in one read of D1.
+async function snapBuild(db) {
   const d = await poolList(db);
-  POOL_CACHE = { at: now, d };
+  const all = [];
+  for (const r of (await db.prepare("SELECT key, title, category, shown FROM ideas").all()).results || []) all.push([r.key, r.title, r.category, r.shown > 0 ? 1 : 0]);
+  for (const r of (await noTable(db.prepare("SELECT key, title, category FROM gap_ideas").all())).results || []) all.push([r.key, r.title, r.category, 2]);
+  d.all = all;
+  d.cuts = (await db.prepare("SELECT title, shown, kept, top, cut FROM ideas WHERE cut >= 2 AND cut >= 2 * (kept + top) ORDER BY cut DESC, shown DESC LIMIT 40").all()).results || [];
+  d.cats = (await db.prepare("SELECT category, SUM(kept) + SUM(top) AS pos, SUM(cut) AS neg FROM ideas GROUP BY category").all()).results || [];
   return d;
+}
+// The pool for the phone and the gift map, without the server-only parts.
+const snapPublic = d => { const { all, cuts, cats, ...rest } = d; return rest; };
+const SNAP_KEY = "snap:pool:v1";
+const SNAP = { d: null, at: 0, built: 0, down: 0 };
+const snapOn = env => num(env.POOL_SNAP_HOURS, 0) > 0;
+// Returns the snapshot, or null when there is none and D1 can't be read (callers fall back to the
+// built-in starter ideas).
+async function poolSnap(env, later, now = Date.now()) {
+  if (!env.DB) return null;
+  if (!snapOn(env)) {
+    // Live: read the pool each time (tests, local runs). Makes the gift map table on first use.
+    try { return await snapBuild(env.DB); }
+    catch (e) { if (readLimitErr(e)) return null; try { await env.DB.prepare(MAP_TABLE).run(); return await snapBuild(env.DB); } catch (e2) { return null; } }
+  }
+  if (SNAP.d && now - SNAP.at < 10 * 60e3) return SNAP.d;   // looked at KV in the last 10 minutes
+  if (env.KV) {
+    try { const k = JSON.parse(await env.KV.get(SNAP_KEY, { cacheTtl: 60 }) || "null"); if (k && k.d && k.at > SNAP.built) { SNAP.d = k.d; SNAP.built = k.at; } } catch (e) {}
+  }
+  SNAP.at = now;
+  if (SNAP.d && now - SNAP.built < num(env.POOL_SNAP_HOURS, 6) * 3600e3) return SNAP.d;
+  // Missing or old: rebuild once (others keep the old one meanwhile).
+  if (SNAP.d) { later(snapRefresh(env)); return SNAP.d; }
+  return await snapRefresh(env).catch(() => null);
+}
+async function snapRefresh(env, force) {
+  if (!env.DB || (!force && Date.now() < SNAP.down) || !await readsOk(env)) return SNAP.d;
+  if (env.KV && !force) {
+    if (await env.KV.get("snap:lock").catch(() => null)) return SNAP.d;
+    await env.KV.put("snap:lock", "1", { expirationTtl: 300 }).catch(() => {});
+  }
+  try {
+    const d = await snapBuild(env.DB);
+    Object.assign(SNAP, { d, at: Date.now(), built: Date.now() });
+    if (env.KV) await env.KV.put(SNAP_KEY, JSON.stringify({ at: SNAP.built, d })).catch(() => {});
+    return d;
+  } catch (e) { SNAP.down = Date.now() + 10 * 60e3; return SNAP.d; }
+}
+// Which of these keys are in a table (primary-key lookups, 50 at a time).
+async function knownKeys(db, table, keys) {
+  const out = new Set(), list = [...new Set(keys.filter(Boolean))];
+  for (let i = 0; i < list.length; i += 50) {
+    const part = list.slice(i, i + 50);
+    for (const r of ((await db.prepare(`SELECT key FROM ${table} WHERE key IN (${part.map((_, j) => "?" + (j + 1)).join(",")})`).bind(...part).all()).results || [])) out.add(r.key);
+  }
+  return out;
 }
 
 let BRAND_HASHES = null;
@@ -1081,8 +1186,8 @@ function gapMessages(term, young) {
 // What is left of today's free Workers AI after GAP_MARGIN, or null when today's use isn't known.
 async function aiLeft(env) {
   const day = today();
-  const used = await env.DB.prepare("SELECT SUM(n) AS n, COUNT(*) AS c FROM ai_use WHERE k LIKE ?1").bind("use:" + day + ":%").first();
-  const calls = await env.DB.prepare("SELECT SUM(n) AS n FROM ai_use WHERE k LIKE ?1").bind("calls:" + day + ":%").first();
+  const used = await env.DB.prepare("SELECT SUM(n) AS n, COUNT(*) AS c FROM ai_use WHERE k >= ?1 AND k < ?2").bind("use:" + day + ":", "use:" + day + ";").first();
+  const calls = await env.DB.prepare("SELECT SUM(n) AS n FROM ai_use WHERE k >= ?1 AND k < ?2").bind("calls:" + day + ":", "calls:" + day + ";").first();
   if ((calls && calls.n) && !(used && used.c)) return null;
   return num(env.DAILY_NEURONS, DAILY_NEURONS) - ((used && used.n) || 0) - num(env.GAP_MARGIN, 3000);
 }
@@ -1112,8 +1217,8 @@ async function mapFill(env) {
 async function gapFill(env) {
   if (!env.DB || !env.AI || String(env.GAP_FILL || "on") === "off") return { ran: 0, reason: "off" };
   const day = today();
-  const used = await env.DB.prepare("SELECT SUM(n) AS n, COUNT(*) AS c FROM ai_use WHERE k LIKE ?1").bind("use:" + day + ":%").first();
-  const calls = await env.DB.prepare("SELECT SUM(n) AS n FROM ai_use WHERE k LIKE ?1").bind("calls:" + day + ":%").first();
+  const used = await env.DB.prepare("SELECT SUM(n) AS n, COUNT(*) AS c FROM ai_use WHERE k >= ?1 AND k < ?2").bind("use:" + day + ":", "use:" + day + ";").first();
+  const calls = await env.DB.prepare("SELECT SUM(n) AS n FROM ai_use WHERE k >= ?1 AND k < ?2").bind("calls:" + day + ":", "calls:" + day + ";").first();
   if ((calls && calls.n) && !(used && used.c)) return { ran: 0, reason: "use_unknown" };
   const left = num(env.DAILY_NEURONS, DAILY_NEURONS) - ((used && used.n) || 0) - num(env.GAP_MARGIN, 3000);
   const per = num(env.GAP_COST, 150);
@@ -1437,8 +1542,20 @@ async function agreedVotes(db) {
   } catch (e) {}
   return out;
 }
-async function tagWork(db) {
+async function tagWork(db, snap) {
   await runAll(db, VOTE_TABLES.map(q => db.prepare(q)));
+  if (snap) {
+    // From the snapshot: shown ideas with no gift map scores or hand tags, checked against D1 by key.
+    const cand = snap.pool.filter(p => !p.gap && !p.seed && !(snap.f || {})[p.k] && !TAGS[p.k]);
+    for (let i = cand.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [cand[i], cand[j]] = [cand[j], cand[i]]; }
+    const pick = cand.slice(0, 40), keys = pick.map(p => p.k);
+    const scored = await knownKeys(db, "idea_factors", keys), subs = {};
+    for (let i = 0; i < keys.length; i += 50) {
+      const part = keys.slice(i, i + 50);
+      for (const r of ((await db.prepare(`SELECT key, n FROM tag_subs WHERE key IN (${part.map((_, j) => "?" + (j + 1)).join(",")})`).bind(...part).all()).results || [])) subs[r.key] = r.n;
+    }
+    return pick.filter(p => !scored.has(p.k) && (subs[p.k] || 0) < 8).slice(0, 12).map(p => ({ k: p.k, t: p.t, c: p.c }));
+  }
   const rows = (await db.prepare(`SELECT i.key AS k, i.title AS t, i.category AS c FROM ideas i LEFT JOIN idea_factors f ON f.key = i.key
       LEFT JOIN tag_subs s ON s.key = i.key WHERE i.shown > 0 AND f.key IS NULL AND COALESCE(s.n, 0) < 8 ORDER BY RANDOM() LIMIT 30`).all()).results || [];
   return rows.filter(r => !TAGS[r.k]).slice(0, 12);
@@ -1492,13 +1609,23 @@ async function nodeCount(db, what, add) {
 }
 // What the laptop can do now: ideas with no gift map scores, unfilled gap words, pool size per category,
 // and every pool title so it can avoid repeats before it sends anything.
-async function nodeWork(db, raw, env) {
+async function nodeWork(db, raw, env, snap) {
   const wantMap = Math.min(intIn(raw && raw.map, 0, 200) ?? 50, 200), wantGaps = Math.min(intIn(raw && raw.gaps, 0, 50) ?? 10, 50);
-  const map = ((await db.prepare("SELECT i.title AS t, i.category AS c FROM ideas i LEFT JOIN idea_factors f ON f.key = i.key WHERE i.shown > 0 AND f.key IS NULL ORDER BY i.shown DESC LIMIT ?1").bind(wantMap).all()).results || [])
+  let map, titles;
+  if (snap) {
+    // From the snapshot (shown ideas first, then gap ideas), less what D1 says was scored since.
+    const cand = snap.pool.filter(p => !p.seed && !(snap.f || {})[p.k] && !brandRe.test(p.t)).slice(0, wantMap * 2 + 20);
+    const scored = await knownKeys(db, "idea_factors", cand.map(p => p.k));
+    map = cand.filter(p => !scored.has(p.k)).slice(0, wantMap).map(p => ({ t: p.t, c: p.c }));
+    const seen = new Set();
+    titles = (snap.all || []).filter(r => r[3] && !seen.has(r[1] + "|" + r[2]) && seen.add(r[1] + "|" + r[2])).map(r => ({ title: r[1], category: r[2] }));
+  } else {
+  map = ((await db.prepare("SELECT i.title AS t, i.category AS c FROM ideas i LEFT JOIN idea_factors f ON f.key = i.key WHERE i.shown > 0 AND f.key IS NULL ORDER BY i.shown DESC LIMIT ?1").bind(wantMap).all()).results || [])
     .concat(((await db.prepare("SELECT g.title AS t, g.category AS c FROM gap_ideas g LEFT JOIN idea_factors f ON f.key = g.key WHERE f.key IS NULL LIMIT ?1").bind(wantMap).all()).results || []))
     .filter(r => !brandRe.test(r.t)).slice(0, wantMap);
+  titles = ((await db.prepare("SELECT title, category FROM ideas WHERE shown > 0 UNION SELECT title, category FROM gap_ideas").all()).results || []);
+  }
   const gaps = ((await db.prepare("SELECT term, n FROM finding_gaps WHERE filled_day = '' ORDER BY n DESC, last_day DESC LIMIT ?1").bind(wantGaps).all()).results || []);
-  const titles = ((await db.prepare("SELECT title, category FROM ideas WHERE shown > 0 UNION SELECT title, category FROM gap_ideas").all()).results || []);
   const cats = {}; for (const c of CATS) cats[c] = 0;
   for (const r of titles) cats[r.category] = (cats[r.category] || 0) + 1;
   return { map, gaps, cats, titles: titles.map(r => r.title).slice(0, 4000), categories: CATS, interests: INTERESTS,
@@ -1534,7 +1661,7 @@ async function nodeFactors(db, raw, env) {
 }
 // New pool ideas from the laptop: for a gap word ("gap"), to top up a thin category ("fill"), or from a
 // request Leo typed in its console ("console").
-async function nodeIdeas(db, raw, env) {
+async function nodeIdeas(db, raw, env, snap) {
   const term = nodeTerm(raw && raw.term), src = ["gap", "fill"].includes(raw && raw.source) ? raw.source : "console";
   if (!term) return [{ error: "bad_term" }, 400];
   const list = (Array.isArray(raw.ideas) ? raw.ideas : []).slice(0, 60);
@@ -1542,7 +1669,11 @@ async function nodeIdeas(db, raw, env) {
   const dropped = { ...ideas.dropped, adult: 0, repeat: 0, price: 0, short: 0 };
   const keys = ideas.map(i => ideaKey(i.title));
   const have = new Set(), haveWords = new Map();
-  for (const t of ["ideas", "gap_ideas"]) for (const r of ((await db.prepare(`SELECT key, title FROM ${t}`).all()).results || [])) {
+  if (snap) {
+    // Repeats: words against the snapshot's titles, exact keys against D1 (newer than the snapshot).
+    for (const r of snap.all || []) { have.add(r[0]); haveWords.set([...titleWords(r[1])].sort().join(" "), r[1]); }
+    for (const t of ["ideas", "gap_ideas"]) for (const k of await knownKeys(db, t, keys)) have.add(k);
+  } else for (const t of ["ideas", "gap_ideas"]) for (const r of ((await db.prepare(`SELECT key, title FROM ${t}`).all()).results || [])) {
     have.add(r.key); haveWords.set([...titleWords(r.title)].sort().join(" "), r.title);
   }
   const ok = [], similar = [];
@@ -1564,7 +1695,9 @@ async function nodeIdeas(db, raw, env) {
     await withSrc().catch(() => runAll(db, use.map(i => db.prepare("INSERT OR IGNORE INTO gap_ideas (key, term, title, category, lo, hi, why, day) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)").bind(ideaKey(i.title), term, i.title, i.category, i.lo, i.hi, i.why, day))));
     if (src === "gap" && use.length >= 3) await db.prepare("UPDATE finding_gaps SET filled_day = ?2 WHERE term = ?1 AND filled_day = ''").bind(term, day).run();
     await nodeCount(db, "ideas", use.length);
-    POOL_CACHE = null;
+    // This isolate's snapshot sees them at once; others when it is rebuilt (exact repeats are checked in D1).
+    if (snap && snap.all) for (const i of use) { const k = ideaKey(i.title); snap.all.push([k, i.title, i.category, 2]);
+      snap.pool.push({ k, t: i.title, c: i.category, lo: i.lo, hi: i.hi, shown: 0, kept: 0, top: 0, cut: 0, ints: [], gap: term }); }
   }
   return [{ saved: raw.dry ? 0 : use.length, ok: use.map(i => ({ title: i.title, category: i.category, lo: i.lo, hi: i.hi, why: i.why })), dropped, similar: similar.slice(0, 20), over_limit: ok.length - use.length, dry: !!raw.dry }, 200];
 }
@@ -1578,22 +1711,51 @@ async function nodeHandle(request, env, path) {
   catch (e) { return out({ error: "bad_json" }, 400); }
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out({ error: "bad_json" }, 400);
   if (path === "/node/hello") return out({ ok: true, day: today() }, 200);
-  if (path === "/node/work") return out(await nodeWork(env.DB, raw, env), 200);
+  // Past the day's read budget, or with no pool snapshot to work from, the laptop waits (it backs off
+  // on busy). retry is seconds to the 00:00 UTC reset.
+  const busy = () => out({ error: "busy", retry: 86400 - Math.floor(Date.now() / 1000) % 86400 }, 503);
+  if (path === "/node/work" || path === "/node/ideas") {
+    if (!await readsOk(env)) return busy();
+    const snap = await poolSnap(env, p => p.catch(() => {}));
+    if (!snap) return busy();
+    if (path === "/node/work") return out(await nodeWork(env.DB, raw, env, snap), 200);
+    const [b, s] = await nodeIdeas(env.DB, raw, env, snap); return out(b, s);
+  }
   if (path === "/node/factors") return out(await nodeFactors(env.DB, raw, env), 200);
-  if (path === "/node/ideas") { const [b, s] = await nodeIdeas(env.DB, raw, env); return out(b, s); }
   return out({ error: "not_found" }, 404);
 }
 
 /* ---------- handler ---------- */
 export default {
   // For tests only; not used by Cloudflare.
-  _test: { nodeTerm, NODE_BAD, rankPool, withSeeds, thinTerms, tagOf, voteStatements, tagWork, agreedVotes, poolList, findingStatements, gapFill, mapFill, aiLeft, gapTerm, cleanDeck, wildCount, catCap, properNames, mapItems, mapMessages, parseFactors, mapList, MAP_TABLE, cleanLog, logStatements, crowdCategories, closeness, cleanCode, listCodes, cleanHit, crowdHints, genericKind, readPayload, buildMessages, parseIdeas, poolRecord, poolStatements, signalStatements, ideaKey, network, reserve, windows, parsePhoto, photoMessages },
+  _test: { SNAP, RD, readsToday, poolSnap, nodeTerm, NODE_BAD, rankPool, withSeeds, thinTerms, tagOf, voteStatements, tagWork, agreedVotes, poolList, findingStatements, gapFill, mapFill, aiLeft, gapTerm, cleanDeck, wildCount, catCap, properNames, mapItems, mapMessages, parseFactors, mapList, MAP_TABLE, cleanLog, logStatements, crowdCategories, closeness, cleanCode, listCodes, cleanHit, crowdHints, genericKind, readPayload, buildMessages, parseIdeas, poolRecord, poolStatements, signalStatements, ideaKey, network, reserve, windows, parsePhoto, photoMessages },
 
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(gapFill(env).catch(() => {}).then(() => mapFill(env)).catch(() => {}));
+    env = { ...env, DB: metered(env.DB) };
+    // The nightly jobs, then a fresh pool snapshot with what they added.
+    ctx.waitUntil(gapFill(env).catch(() => {}).then(() => mapFill(env)).catch(() => {})
+      .then(() => snapOn(env) ? snapRefresh(env, true) : null).catch(() => {}).then(() => readsToday(env, true)).catch(() => {}));
   },
 
+  // Every request: D1 reads are metered (see readsToday), and anything that still throws (D1 over its
+  // daily limit, for one) answers a clean busy with CORS headers instead of an error page, so the site
+  // and the app fall back to starter ideas.
   async fetch(request, env, ctx) {
+    env = { ...env, DB: metered(env.DB) };
+    try { return await handle(request, env, ctx); }
+    catch (e) {
+      const origin = request.headers.get("Origin") || "";
+      const ok = String(env.ALLOWED_ORIGINS || "https://shopmysticstudio.github.io").split(",").concat(String(env.APP_ORIGINS || "").split(",")).map(x => x.trim()).filter(Boolean).includes(origin);
+      const path = new URL(request.url).pathname.replace(/\/+$/, "") || "/";
+      const body = path === "/" ? { error: "ai_busy" } : path === "/codes" ? { codes: [] } : { error: "busy" };
+      return new Response(JSON.stringify(body), { status: path === "/codes" ? 200 : path === "/" ? 429 : 503,
+        headers: { ...(ok ? { "Access-Control-Allow-Origin": origin, "Vary": "Origin" } : { "Vary": "Origin" }), "content-type": "application/json", "cache-control": "no-store" } });
+    }
+  }
+};
+
+async function handle(request, env, ctx) {
+  {
     const origin = request.headers.get("Origin") || "";
     const allowed = String(env.ALLOWED_ORIGINS || "https://shopmysticstudio.github.io")
       .split(",").map(s => s.trim()).filter(Boolean);
@@ -1689,7 +1851,7 @@ export default {
       const ensure = () => env.DB.prepare("CREATE TABLE IF NOT EXISTS codes (id INTEGER PRIMARY KEY AUTOINCREMENT, store TEXT NOT NULL, code TEXT NOT NULL, about TEXT NOT NULL DEFAULT '', expires TEXT NOT NULL DEFAULT '', added TEXT NOT NULL, worked INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0, reported INTEGER NOT NULL DEFAULT 0, removed INTEGER NOT NULL DEFAULT 0, UNIQUE (store, code))").run();
       const safely = async f => { try { return await f(); } catch (e) { await ensure(); return await f(); } };
       try {
-        if (path === "/codes") return reply({ codes: await safely(() => listCodes(env.DB, String(raw && raw.store || ""))) }, 200);
+        if (path === "/codes") return reply({ codes: await safely(() => listCodes(env.DB, String(raw && raw.store || ""))).catch(() => []) }, 200);
         if (path === "/codes/add") {
           if (raw && raw.website) return reply({ ok: true, pending: true }, 200);   // the hidden field: a bot
           const c = cleanCode(raw);
@@ -1745,8 +1907,9 @@ export default {
       if (env.HITS && typeof env.HITS.limit === "function") {
         try { const { success } = await env.HITS.limit({ key: "map:" + network(ip) }); if (!success) return reply({ error: "rate_limited" }, 429); } catch (e) {}
       }
-      try { return reply(await mapList(env.DB), 200); }
-      catch (e) { await env.DB.prepare(MAP_TABLE).run(); return reply(await mapList(env.DB), 200); }
+      // From the pool snapshot; with none (D1 can't be read yet) an empty map, which the app handles.
+      const snap = await poolSnap(env, later).catch(() => null);
+      return reply(snap ? { pool: snap.pool.filter(p => !p.gap), f: snap.f || {} } : { pool: [], f: {} }, 200);
     };
     if (appOrigin && path === "/map") return mapRead();
 
@@ -1790,7 +1953,9 @@ export default {
         try { const { success } = await env.HITS.limit({ key: "rank:" + network(ip) }); if (!success) return reply({ error: "rate_limited" }, 429); } catch (e) {}
       }
       const q = readPayload(raw);
-      return reply({ ideas: rankPool(withSeeds(await poolCached(env.DB)), q, Math.min(12, q.n || 8)) }, 200);
+      // No snapshot (D1 can't be read yet): the built-in starter ideas alone.
+      const snap = await poolSnap(env, later).catch(() => null);
+      return reply({ ideas: rankPool(withSeeds(snap || { pool: [], f: {}, votes: {} }), q, Math.min(12, q.n || 8)) }, 200);
     }
 
     /* Beta on-device ranking: /pool downloads the idea pool with its scores and seeds; /findings takes what
@@ -1802,8 +1967,19 @@ export default {
       if (env.HITS && typeof env.HITS.limit === "function") {
         try { const { success } = await env.HITS.limit({ key: "beta:" + network(ip) }); if (!success) return reply({ error: "rate_limited" }, 429); } catch (e) {}
       }
-      if (path === "/pool") return reply({ ...withSeeds(await poolList(env.DB)), tags: TAGS }, 200);
-      if (path === "/tagwork") return reply({ items: await tagWork(env.DB) }, 200);
+      if (path === "/pool" || path === "/rank") {
+        const snap = await poolSnap(env, later).catch(() => null);
+        // partial: only starter ideas for now (D1 can't be read); the phone doesn't keep this copy.
+        const data = withSeeds(snap ? snapPublic(snap) : { pool: [], f: {}, votes: {}, seeds: {}, partial: true });
+        if (path === "/pool") return reply({ ...data, tags: TAGS }, 200);
+        const q = readPayload(raw); return reply({ ideas: rankPool(data, q, q.n) }, 200);
+      }
+      if (path === "/tagwork") {
+        // Optional work: nothing to hand out past the day's read budget.
+        if (!await readsOk(env)) return reply({ items: [] }, 200);
+        const snap = await poolSnap(env, later).catch(() => null);
+        return reply({ items: snap ? await tagWork(env.DB, snap) : [] }, 200);
+      }
       if (path === "/tagvotes") {
         if (env.HITS && typeof env.HITS.limit === "function") {
           try { const { success } = await env.HITS.limit({ key: "tagv:" + network(ip) }); if (!success) return reply({ error: "rate_limited" }, 429); } catch (e) {}
@@ -1813,7 +1989,6 @@ export default {
         if (st.length) await runAll(env.DB, st);
         return new Response(null, { status: 204, headers: cors });
       }
-      if (path === "/rank") { const q = readPayload(raw); return reply({ ideas: rankPool(withSeeds(await poolList(env.DB)), q, q.n) }, 200); }
       if (path === "/findings") {
         const st = await findingStatements(env.DB, raw, today());
         if (st.length) later(runAll(env.DB, st));
@@ -2062,7 +2237,10 @@ export default {
       return reply({ items }, 200, { [left[0]]: String(Math.max(0, left[1])), ...(left[2] || {}) });
     }
 
-    if (String(env.CROWD || "on") !== "off" && !(dry && raw.crowd === false)) Object.assign(q, await crowdHints(env.DB, q, env));
+    if (String(env.CROWD || "on") !== "off" && !(dry && raw.crowd === false) && env.DB) {
+      const snap = await poolSnap(env, later).catch(() => null);
+      Object.assign(q, await crowdHints(env.DB, q, env, snap, await readsOk(env)));
+    }
     const input = { messages: buildMessages(q), max_tokens: 1200, temperature: 0.7 };
     // Each model call gets a time limit. When the main model is slow or its reply is unusable,
     // the backup model gets one try, so a round answers in under a minute.
@@ -2145,4 +2323,4 @@ export default {
     if (u) extra["x-ai-usage"] = "in=" + (u.prompt_tokens || 0) + "; out=" + (u.completion_tokens || 0) + "; neurons=" + (u.neurons != null ? u.neurons : "?") + "; raw=" + ideas.raw + "; dropped=" + JSON.stringify(ideas.dropped);
     return reply(ideas.slice(), 200, extra);
   }
-};
+}
