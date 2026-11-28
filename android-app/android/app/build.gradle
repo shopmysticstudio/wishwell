@@ -50,6 +50,8 @@ android {
 // so it stays out. Every chip type stays in: Play sends each phone only its own, so the x86_64 copy
 // (Chromebooks, emulators) doesn't make anyone's download bigger.
 android {
+    // The NDK is only needed to pull crash symbols out of MediaPipe's libraries into the bundle.
+    ndkVersion "27.0.12077973"
     packaging {
         jniLibs {
             excludes += ['**/libmediapipe_tasks_textgenai_jni.so']
