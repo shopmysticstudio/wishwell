@@ -988,6 +988,15 @@ async function poolList(db) {
   return base;
 }
 
+// The pool for /rank on the public site, kept in this worker for a few minutes so each round isn't a full read.
+let POOL_CACHE = null;
+async function poolCached(db, now = Date.now()) {
+  if (POOL_CACHE && now - POOL_CACHE.at < 10 * 60e3) return POOL_CACHE.d;
+  const d = await poolList(db);
+  POOL_CACHE = { at: now, d };
+  return d;
+}
+
 let BRAND_HASHES = null;
 async function brandHashes() {
   if (BRAND_HASHES) return BRAND_HASHES;
@@ -1097,6 +1106,9 @@ async function gapFill(env) {
 
 // Server ranking without AI, for phones too slow for the on-phone matcher: scores the pool by interest
 // tags that the gift map agrees with, words shared with what they kept or told us, and what others kept.
+const GEN_RE = /makeup|lip gloss|nail polish|nail care|curling|straighten|hair dryer|earring|necklace|bracelet|stackable ring|jewelry|perfume|cologne|beard|shav|scrunchie|claw clip|crossbody|legging|gua sha|nail salon/;
+const FEM_RE = /makeup|lip gloss|nail polish|nail care|curling|straighten|hair dryer|earring|necklace|bracelet|stackable ring|jewelry|perfume|scrunchie|claw clip|crossbody|legging|gua sha|nail salon/;
+const MASC_RE = /beard|shav|cologne/;
 function rankPool(data, q, n) {
   const own = titleWords([q.notes, ...q.quiz, ...q.kept, ...(q.top || [])].join(" "));
   const cutW = (q.cut || []).map(titleWords), seen = new Set([...q.seen, ...q.kept, ...q.cut].map(ideaKey));
@@ -1104,6 +1116,9 @@ function rankPool(data, q, n) {
   const scored = [];
   for (const p of data.pool) {
     if (seen.has(p.k) || brandRe.test(p.t) || p.lo > maxB || p.hi > maxB || (q.budget === "9999" && p.hi < 150)) continue;
+    // Gendered gifts only when the lean (or an interest like Jewelry or Beauty) asks for them, as in the app.
+    const low = p.t.toLowerCase();
+    if (GEN_RE.test(low) && !((q.lean === "fem" && FEM_RE.test(low)) || (q.lean === "masc" && MASC_RE.test(low)) || (/jewel|necklace|earring|bracelet|ring/.test(low) && q.ints.includes("Jewelry")) || (p.c === "Beauty" && q.ints.some(i => i === "Beauty" || i === "Self-care")))) continue;
     const f = data.f[p.k] || {}, fi = Array.isArray(f.ints) ? f.ints : [];
     const tw = titleWords(p.t);
     let s = 0;
@@ -1330,6 +1345,18 @@ export default {
       return reply({ error: "beta_code_required" }, 429);
     }
 
+
+    /* /rank for the public website: when AI ideas can't run (daily free AI used up, trial used, AI slow), the
+       site asks for saved, scored pool ideas matched to the quiz instead of plain starter ideas. No AI is used;
+       it reads the pool (cached a few minutes) and has its own per-network limit. */
+    if (path === "/rank" && !beta) {
+      if (!webOrigin || !env.DB) return reply({ error: "not_set_up" }, 429);
+      if (env.HITS && typeof env.HITS.limit === "function") {
+        try { const { success } = await env.HITS.limit({ key: "rank:" + network(ip) }); if (!success) return reply({ error: "rate_limited" }, 429); } catch (e) {}
+      }
+      const q = readPayload(raw);
+      return reply({ ideas: rankPool(await poolCached(env.DB), q, Math.min(12, q.n || 8)) }, 200);
+    }
 
     /* Beta on-device ranking: /pool downloads the idea pool with its scores and seeds; /findings takes what
        the phone noticed (near repeats, unmatched words, which word picked which idea); /swipe/new stores a

@@ -55,6 +55,21 @@ assert.equal(s, 200);
 assert.deepEqual(b.ideas.map(i => i.title).sort(), ["Beginner telescope", "Weather station"]);
 assert.equal(aiCalls, 0);
 
+// The public site (no beta code) can use /rank too, still with no AI; /pool stays beta only.
+[s, b] = await call("/rank", { n: 4, ints: ["Space and science"], budget: "any", age: "teen" }, "");
+assert.equal(s, 200);
+assert.deepEqual(b.ideas.map(i => i.title).sort(), ["Beginner telescope", "Weather station"]);
+assert.equal(aiCalls, 0);
+// Other origins can't.
+{ const r = await worker.fetch(new Request("https://w.example/rank", { method: "POST", body: "{}", headers: { Origin: "https://evil.example", "content-type": "application/json" } }), env, { waitUntil() {} });
+  assert.notEqual(r.status, 200); }
+// Gendered gifts only when the lean asks for them.
+{ const d = { pool: [{ k: "necklace", t: "Charm necklace", c: "Style", lo: 20, hi: 40, shown: 3, kept: 3, top: 1, cut: 0, ints: ["Style"] },
+    { k: "beanie", t: "Knit beanie", c: "Style", lo: 15, hi: 25, shown: 3, kept: 2, top: 0, cut: 0, ints: ["Style"] }], f: {} };
+  const q = { n: 4, ints: ["Style"], quiz: [], kept: [], cut: [], seen: [], budget: "any", age: "", lean: "" };
+  assert.deepEqual(worker._test.rankPool(d, q, 4).map(i => i.title), ["Knit beanie"]);
+  assert.equal(worker._test.rankPool(d, { ...q, lean: "fem" }, 4).length, 2); }
+
 // Findings: plain words and brand hashes are kept, a name hash is not.
 const h = w => "h:" + createHash("sha256").update("wishwell-term:" + w).digest("hex").slice(0, 16);
 [s] = await call("/findings", { dups: [["Moon lamp", "Moon phase lamp", 91]], gaps: ["weather", h("bluey"), h("sam"), "Weather!", "x"], m: [["space and science", "Beginner telescope", "kept"], ["cozy", "Weather station", "none"], ["sam", "Weather station", "cut"]] });
