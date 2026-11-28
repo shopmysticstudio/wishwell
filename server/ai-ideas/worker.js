@@ -1195,8 +1195,14 @@ async function snapBuild(db) {
 // The pool for the phone and the gift map, without the server-only parts.
 const snapPublic = d => { const { all, cuts, cats, ...rest } = d; return rest; };
 const SNAP_KEY = "snap:pool:v1";
-const SNAP = { d: null, at: 0, built: 0, down: 0 };
+const SNAP = { d: null, at: 0, built: 0, down: 0, v: "" };
+// A short hash of what phones get, so the version only changes when the list does.
+function listHash(d) { const t = JSON.stringify(snapPublic(d)); let h = 0x811c9dc5, g = 0x01000193 ^ t.length; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); h = Math.imul(h ^ c, 16777619); g = Math.imul(g ^ c, 2246822519); } return (h >>> 0).toString(36) + (g >>> 0).toString(36); }
 const snapOn = env => num(env.POOL_SNAP_HOURS, 0) > 0;
+// The snapshot's version (a hash of what phones get), for phones that keep the list: they send it back
+// as "have" and get {same: true} when nothing changed. Empty when the pool is read live (never "same").
+const snapV = (env, snap) => snapOn(env) && snap && snap === SNAP.d ? SNAP.v : "";
+const sameV = (raw, v) => !!v && String(raw && raw.have || "") === v;
 // Returns the snapshot, or null when there is none and D1 can't be read (callers fall back to the
 // built-in starter ideas).
 async function poolSnap(env, later, now = Date.now()) {
@@ -1208,7 +1214,7 @@ async function poolSnap(env, later, now = Date.now()) {
   }
   if (SNAP.d && now - SNAP.at < 10 * 60e3) return SNAP.d;   // looked at KV in the last 10 minutes
   if (env.KV) {
-    try { const k = JSON.parse(await env.KV.get(SNAP_KEY, { cacheTtl: 60 }) || "null"); if (k && k.d && k.at > SNAP.built) { SNAP.d = k.d; SNAP.built = k.at; } } catch (e) {}
+    try { const k = JSON.parse(await env.KV.get(SNAP_KEY, { cacheTtl: 60 }) || "null"); if (k && k.d && k.at > SNAP.built) { SNAP.d = k.d; SNAP.built = k.at; SNAP.v = k.v || String(k.at); } } catch (e) {}
   }
   SNAP.at = now;
   if (SNAP.d && now - SNAP.built < num(env.POOL_SNAP_HOURS, 6) * 3600e3) return SNAP.d;
@@ -1224,8 +1230,8 @@ async function snapRefresh(env, force) {
   }
   try {
     const d = await snapBuild(env.DB);
-    Object.assign(SNAP, { d, at: Date.now(), built: Date.now() });
-    if (env.KV) await env.KV.put(SNAP_KEY, JSON.stringify({ at: SNAP.built, d })).catch(() => {});
+    Object.assign(SNAP, { d, at: Date.now(), built: Date.now(), v: listHash(d) });
+    if (env.KV) await env.KV.put(SNAP_KEY, JSON.stringify({ at: SNAP.built, d, v: SNAP.v })).catch(() => {});
     return d;
   } catch (e) { SNAP.down = Date.now() + 10 * 60e3; return SNAP.d; }
 }
@@ -1834,7 +1840,7 @@ async function nodeHandle(request, env, path) {
 /* ---------- handler ---------- */
 export default {
   // For tests only; not used by Cloudflare.
-  _test: { SNAP, RD, USE, STOPS, overStop, aiGuess, aiReserve, AIG, readsToday, poolSnap, nodeTerm, NODE_BAD, rankPool, withSeeds, thinTerms, tagOf, voteStatements, tagWork, agreedVotes, poolList, findingStatements, gapFill, mapFill, aiLeft, gapTerm, cleanDeck, wildCount, catCap, properNames, mapItems, mapMessages, parseFactors, mapList, MAP_TABLE, cleanLog, logStatements, crowdCategories, closeness, cleanCode, listCodes, cleanHit, crowdHints, genericKind, readPayload, buildMessages, parseIdeas, poolRecord, poolStatements, signalStatements, ideaKey, network, reserve, windows, parsePhoto, photoMessages },
+  _test: { listHash, SNAP, RD, USE, STOPS, overStop, aiGuess, aiReserve, AIG, readsToday, poolSnap, nodeTerm, NODE_BAD, rankPool, withSeeds, thinTerms, tagOf, voteStatements, tagWork, agreedVotes, poolList, findingStatements, gapFill, mapFill, aiLeft, gapTerm, cleanDeck, wildCount, catCap, properNames, mapItems, mapMessages, parseFactors, mapList, MAP_TABLE, cleanLog, logStatements, crowdCategories, closeness, cleanCode, listCodes, cleanHit, crowdHints, genericKind, readPayload, buildMessages, parseIdeas, poolRecord, poolStatements, signalStatements, ideaKey, network, reserve, windows, parsePhoto, photoMessages },
 
   async scheduled(event, env, ctx) {
     env = { ...env, DB: metered(env.DB), KV: meteredKV(env.KV, env) };
@@ -1894,6 +1900,23 @@ async function handle(request, env, ctx) {
 
     // Trusted laptop node: its own token, no browser origin (see nodeHandle).
     { const np = new URL(request.url).pathname.replace(/\/+$/, ""); if (np.startsWith("/node/")) return nodeHandle(request, env, np); }
+    /* GET /list: the idea list the pages ship with (beta/pool.json, refreshed by a GitHub workflow), the
+       same as /pool. Read-only, anonymous (idea titles, prices, scores and vote totals), from the snapshot
+       only, never D1. The version is its ETag: a matching If-None-Match or ?have= gets 304 with no body. */
+    if (new URL(request.url).pathname.replace(/\/+$/, "") === "/list") {
+      const h = { "Access-Control-Allow-Origin": "*", "content-type": "application/json" };
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: { ...h, "Access-Control-Allow-Methods": "GET", "Access-Control-Allow-Headers": "if-none-match" } });
+      if (request.method !== "GET") return new Response(JSON.stringify({ error: "use_get" }), { status: 405, headers: h });
+      if (env.HITS && typeof env.HITS.limit === "function") {
+        try { const { success } = await env.HITS.limit({ key: "list:" + network(request.headers.get("CF-Connecting-IP") || "") }); if (!success) return new Response(JSON.stringify({ error: "rate_limited" }), { status: 429, headers: h }); } catch (e) {}
+      }
+      const snap = snapOn(env) ? await poolSnap(env, later).catch(() => null) : null, v = snapV(env, snap);
+      if (!v) return new Response(JSON.stringify({ error: "busy" }), { status: 503, headers: { ...h, "cache-control": "no-store", "retry-after": "600" } });
+      const tag = '"' + v + '"', have = new URL(request.url).searchParams.get("have");
+      const ch = { ...h, "ETag": tag, "cache-control": "public, max-age=3600" };
+      if (request.headers.get("If-None-Match") === tag || have === v) return new Response(null, { status: 304, headers: ch });
+      return new Response(JSON.stringify({ ...withSeeds(snapPublic(snap)), tags: TAGS, v }), { status: 200, headers: ch });
+    }
     if (!okOrigin) return reply({ error: "origin_not_allowed" }, 403);
     const path0 = new URL(request.url).pathname.replace(/\/+$/, "") || "/";
     // Short names for the page counter and the round log: some content blockers drop any request to a path
@@ -2024,8 +2047,9 @@ async function handle(request, env, ctx) {
         try { const { success } = await env.HITS.limit({ key: "map:" + network(ip) }); if (!success) return reply({ error: "rate_limited" }, 429); } catch (e) {}
       }
       // From the pool snapshot; with none (D1 can't be read yet) an empty map, which the app handles.
-      const snap = await poolSnap(env, later).catch(() => null);
-      return reply(snap ? { pool: snap.pool.filter(p => !p.gap), f: snap.f || {} } : { pool: [], f: {} }, 200);
+      const snap = await poolSnap(env, later).catch(() => null), v = snapV(env, snap);
+      if (sameV(raw, v)) return reply({ same: true, v }, 200);
+      return reply(snap ? { pool: snap.pool.filter(p => !p.gap), f: snap.f || {}, v } : { pool: [], f: {} }, 200);
     };
     if (appOrigin && path === "/map") return mapRead();
 
@@ -2084,10 +2108,12 @@ async function handle(request, env, ctx) {
         try { const { success } = await env.HITS.limit({ key: "beta:" + network(ip) }); if (!success) return reply({ error: "rate_limited" }, 429); } catch (e) {}
       }
       if (path === "/pool" || path === "/rank") {
-        const snap = await poolSnap(env, later).catch(() => null);
+        const snap = await poolSnap(env, later).catch(() => null), v = snapV(env, snap);
+        // The phone already has this version: a few bytes instead of the whole list.
+        if (path === "/pool" && sameV(raw, v)) return reply({ same: true, v }, 200);
         // partial: only starter ideas for now (D1 can't be read); the phone doesn't keep this copy.
         const data = withSeeds(snap ? snapPublic(snap) : { pool: [], f: {}, votes: {}, seeds: {}, partial: true });
-        if (path === "/pool") return reply({ ...data, tags: TAGS }, 200);
+        if (path === "/pool") return reply({ ...data, tags: TAGS, ...(v ? { v } : {}) }, 200);
         const q = readPayload(raw); return reply({ ideas: rankPool(data, q, q.n) }, 200);
       }
       if (path === "/tagwork") {

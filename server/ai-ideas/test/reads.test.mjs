@@ -46,6 +46,22 @@ for (let i = 0; i < 5; i++) await call("/rank", { n: 4, ints: ["Space and scienc
 [s, b] = await call("/pool", {}); assert.equal(s, 200); assert.ok(b.pool.some(p => p.t === "Glow yo yo")); assert.equal(b.all, undefined, "server-only parts stay home");
 [s, b] = await call("/map", {}, "", "https://localhost"); assert.equal(s, 200); assert.ok(b.pool.some(p => p.k === "glow yo yo"));
 assert.equal(poolReads, 1, "one pool read for all of them");
+// Versions: a phone that has this version gets {same: true}, not the list again.
+[s, b] = await call("/pool", {}); const v = b.v; assert.ok(typeof v === "string" && v.length > 4, "version " + v);
+[s, b] = await call("/pool", { have: v }); assert.deepEqual(b, { same: true, v });
+[s, b] = await call("/pool", { have: "old" }); assert.ok(b.pool.length && b.v === v);
+[s, b] = await call("/map", { have: v }, "", "https://localhost"); assert.deepEqual(b, { same: true, v });
+// GET /list: the same list for the pages to ship, with the version as its ETag, from the snapshot only.
+const list = async (q, hd) => worker.fetch(new Request("https://w.example/list" + (q || ""), { method: "GET", headers: hd || {} }), env, { waitUntil() {} });
+let lr = await list(); assert.equal(lr.status, 200); assert.equal(lr.headers.get("ETag"), '"' + v + '"'); assert.equal(lr.headers.get("Access-Control-Allow-Origin"), "*");
+const lb = await lr.json(); assert.equal(lb.v, v); assert.ok(lb.pool.some(p => p.t === "Glow yo yo")); assert.equal(lb.all, undefined); assert.ok(lb.tags);
+assert.equal((await list("", { "If-None-Match": '"' + v + '"' })).status, 304);
+assert.equal((await list("?have=" + v)).status, 304);
+assert.equal((await list("", {}, )).status, 200);
+assert.equal((await worker.fetch(new Request("https://w.example/list", { method: "POST", body: "{}" }), env, { waitUntil() {} })).status, 405);
+assert.equal(poolReads, 1, "the list never reads D1");
+// The same content gives the same version.
+assert.equal(T.listHash(T.SNAP.d), v);
 // Another isolate (empty memory) picks the snapshot up from KV, not D1.
 Object.assign(T.SNAP, { d: null, at: 0, built: 0 });
 await call("/rank", { n: 4, ints: ["Space and science"], budget: "any", age: "teen" }, "");
