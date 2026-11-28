@@ -1,0 +1,73 @@
+name: Make a promo video
+# Makes one Wishwell promo video (promo/make_videos.py), adds it to promo/queue/ on the site, then starts
+# one "Post one promo video" run for it. That run waits for Leo to approve it in the GitHub app before
+# anything is posted. Daily, or run it by hand. Skips when 3 videos are already waiting for approval.
+on:
+  workflow_dispatch:
+    inputs:
+      count: { description: "How many videos (1 to 3)", default: "1", required: true }
+      theme: { description: "Theme id (blank = next in rotation)", default: "", required: false }
+  schedule:
+    - cron: "7 15 * * *"   # 10:07 AM Eastern
+permissions:
+  contents: write
+  actions: write
+concurrency: { group: promo-make, cancel-in-progress: false }
+jobs:
+  make:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Skip if 3 videos already wait for approval
+        id: gate
+        env: { GH_TOKEN: "${{ github.token }}", REPO: "${{ github.repository }}" }
+        run: |
+          n=$(gh api "repos/$REPO/actions/workflows/promo-post.yml/runs?status=waiting&per_page=50" --jq '.total_count' 2>/dev/null || echo 0)
+          echo "waiting=$n"
+          if [ "${n:-0}" -ge 3 ]; then echo "skip=1" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.skip != '1'
+      - uses: actions/setup-python@v5
+        if: steps.gate.outputs.skip != '1'
+        with: { python-version: "3.12", cache: pip, cache-dependency-path: promo/requirements.txt }
+      - name: Tools
+        if: steps.gate.outputs.skip != '1'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-noto-color-emoji >/dev/null
+          pip install -q -r promo/requirements.txt
+      - uses: actions/cache@v4
+        if: steps.gate.outputs.skip != '1'
+        with: { path: ~/.cache/promo, key: promo-assets-v1 }
+      - name: Voice and fonts (free; cached after the first run)
+        if: steps.gate.outputs.skip != '1'
+        run: |
+          c=~/.cache/promo; mkdir -p $c/fonts $c/voice
+          [ -f $c/fonts/Nunito.ttf ] || curl -fsSL -o $c/fonts/Nunito.ttf "https://raw.githubusercontent.com/google/fonts/main/ofl/nunito/Nunito%5Bwght%5D.ttf"
+          [ -f $c/fonts/Caveat.ttf ] || curl -fsSL -o $c/fonts/Caveat.ttf "https://raw.githubusercontent.com/google/fonts/main/ofl/caveat/Caveat%5Bwght%5D.ttf"
+          if [ ! -f $c/voice/en-us-libritts-high.onnx ]; then
+            curl -fsSL -o /tmp/v.tgz https://github.com/rhasspy/piper/releases/download/v0.0.2/voice-en-us-libritts-high.tar.gz
+            tar xzf /tmp/v.tgz -C $c/voice
+          fi
+      - name: Make the video
+        if: steps.gate.outputs.skip != '1'
+        env: { COUNT: "${{ inputs.count || '1' }}", THEME: "${{ inputs.theme || '' }}" }
+        run: |
+          case "$COUNT" in 1|2|3) ;; *) COUNT=1;; esac
+          case "$THEME" in ''|[a-z0-9-]*) ;; *) THEME='';; esac
+          python3 promo/make_videos.py --count "$COUNT" ${THEME:+--theme "$THEME"} \
+            --fonts ~/.cache/promo/fonts --voice ~/.cache/promo/voice/en-us-libritts-high.onnx --new-ids /tmp/new-ids.txt
+      - name: Add to the queue on the site
+        if: steps.gate.outputs.skip != '1'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add promo/queue
+          git commit -m "Promo queue: $(tr '\n' ' ' < /tmp/new-ids.txt)"
+          for i in 1 2 3 4 5; do git pull --rebase -q origin main && git push -q && exit 0; sleep 5; done; exit 1
+      - name: Ask for approval (one post run per video)
+        if: steps.gate.outputs.skip != '1'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          while read -r id; do
+            [ -n "$id" ] && gh workflow run promo-post.yml --ref main -f id="$id" && echo "Waiting for approval: $id"
+          done < /tmp/new-ids.txt
