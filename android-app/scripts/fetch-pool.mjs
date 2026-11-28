@@ -15,6 +15,8 @@ try {
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, JSON.stringify({ v: d.v || "", at: new Date().toISOString(), pool: d.pool, f: d.f }));
   console.log(`Saved ${d.pool.length} ideas and ${Object.keys(d.f).length} AI scores to pool/pool.json`);
+  const age = p => (d.f[p.k] && Array.isArray(d.f[p.k].age) ? d.f[p.k].age : [0, 1, 1]);
+  console.log(`Age tags: ${d.pool.filter(p => age(p)[0]).length} for kids under 13, ${d.pool.filter(p => age(p)[1]).length} for teens, ${d.pool.filter(p => age(p)[2]).length} for adults.`);
 } catch (e) {
   console.log(`Couldn't save the idea list (${e.message}). ${existsSync(out) ? "Keeping the last saved copy." : "This build ships without one."}`);
 }
