@@ -68,6 +68,9 @@ jobs:
             echo "SIGNED=no" >> "$GITHUB_ENV"
           fi
 
+      - name: Install the NDK (only used to put crash symbols into the bundle)
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.0.12077973" > /dev/null
+
       - name: Build
         working-directory: android-app/android
         env:
@@ -99,7 +102,7 @@ jobs:
           for p in sym: print(" ", p)
           missing = {"arm64-v8a", "armeabi-v7a", "x86", "x86_64"} - set(abis)
           if missing: sys.exit("Missing chip types: " + ", ".join(sorted(missing)))
-          if not sym: print("::warning::No crash symbols inside the bundle")
+          if not sym: sys.exit("No crash symbols inside the bundle")
           PY
           # What the phone must have (Play filters devices by these): SDK range, features, libraries.
           find android/app/build/intermediates -path '*release*' -name AndroidManifest.xml | grep -i merged | head -3
