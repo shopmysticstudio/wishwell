@@ -81,6 +81,11 @@ public class WishwellNativePlugin extends Plugin {
     }
 
     private float[] vec(String text) {
+        return vec(text, true);
+    }
+
+    /** keep=false: embed without adding to the saved cache (Help improve sorting sees many one-off ideas). */
+    private float[] vec(String text, boolean keep) {
         float[] v = cache.get(text);
         if (v != null) return v;
         TextEmbedder e = emb();
@@ -95,8 +100,10 @@ public class WishwellNativePlugin extends Plugin {
         for (float x : v) n += x * x;
         n = Math.sqrt(n);
         if (n > 0) for (int i = 0; i < v.length; i++) v[i] /= (float) n;
-        cache.put(text, v);
-        cacheDirty = true;
+        if (keep) {
+            cache.put(text, v);
+            cacheDirty = true;
+        }
         return v;
     }
 
@@ -399,7 +406,8 @@ public class WishwellNativePlugin extends Plugin {
 
     /**
      * Closeness of each item to each reference text, for the Help improve Wishwell sorting. Runs at background
-     * priority, one item at a time with a pause between them, so it never keeps a core busy.
+     * priority, one item at a time with a pause between them, so it never keeps a core busy. The page sends a
+     * few items per call, so a round's own scoring never waits long behind it.
      * items: [[key, text], ...]; refs: [text, ...]; pause: milliseconds between items.
      * Returns s: {key: [closeness to each ref]}.
      */
@@ -431,7 +439,7 @@ public class WishwellNativePlugin extends Plugin {
                 for (int i = 0; i < n; i++) {
                     if (pause > 0) Thread.sleep(pause);
                     JSONArray it = items.getJSONArray(i);
-                    float[] v = vec(it.getString(1));
+                    float[] v = vec(it.getString(1), false);
                     if (v == null) continue;
                     JSArray a = new JSArray();
                     for (float[] r : rv) a.put(r == null ? 0 : Math.round(dot(v, r) * 1000) / 1000.0);
