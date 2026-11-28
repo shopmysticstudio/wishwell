@@ -250,6 +250,7 @@ footer{max-width:1100px;margin:0 auto;padding:10px max(5vw,16px) 30px;font-size:
   <details id="cutBox"><summary>Cut items (<span id="cutN">0</span>)</summary><div class="cutlist" id="cutList"></div></details>
   <details id="haveBox"><summary>Already have (<span id="haveN">0</span>)</summary><div class="cutlist" id="haveList"></div></details>
   <label class="small muted trackT"><input type="checkbox" id="trackT" checked> Help improve ideas by sending anonymous choices (no name, email or Details)</label>
+  <label class="small muted trackT" id="buzzLine" hidden><input type="checkbox" id="buzzT" checked> Vibrate when circling and cutting</label>
   <label class="small muted trackT" id="helpLine" hidden><input type="checkbox" id="helpT" checked> Help improve Wishwell: while the app is open, this phone sorts public gift ideas into interests and sends back only that sorting (nothing about you or your lists)</label>
 </section>
 
@@ -1380,7 +1381,64 @@ const BANK=[
 ["Puzzle globe","Other",20,40,"puzzles globe geography","Build the planet piece by piece."],
 ["Mini first aid kit for the bag","Other",10,20,"travel safety bag","Bandages wherever they go."],
 ["Reusable shopping bag set","Other",10,20,"bags reusable eco","Folds tiny, holds a lot."],
-["Locker shelf and organizer","Other",15,30,"school locker organizer","A tidy locker in minutes."]
+["Locker shelf and organizer","Other",15,30,"school locker organizer","A tidy locker in minutes."],
+["Label maker","Tech",25,60,"organizing office tech","Every jar, cable and bin gets a name."],
+["Cable organizer kit","Tech",15,30,"desk setup tech organizing","No more tangle behind the desk."],
+["Trackball mouse","Tech",30,90,"computer desk ergonomic","Easy on the wrist for long days."],
+["Laptop cooling pad","Tech",20,45,"laptop gaming computer","Keeps the laptop cool on long sessions."],
+["Dice tower","Gaming",20,50,"tabletop dnd dice games","Fair rolls with a satisfying clatter."],
+["Tabletop miniatures paint set","Gaming",25,60,"miniatures painting tabletop","Paint a squad for game night."],
+["Beginner soldering kit","Making",25,60,"electronics solder maker kit","Build a little blinking circuit from parts."],
+["Chainmail weaving kit","Making",20,45,"crafts jewelry maker","Link tiny rings into a bracelet."],
+["Spoon carving kit","Making",25,50,"woodworking whittling crafts","Carve a wooden spoon from a branch."],
+["Hand lettering workbook","Art",15,25,"lettering art drawing","Fancy letters, one practice page at a time."],
+["Gesture drawing figure","Art",15,35,"drawing art anatomy","A posable model for sketching people."],
+["Clay sculpting tool set","Art",15,35,"sculpting clay art","Fine tools for tiny details."],
+["Ukulele tuner and strap set","Music",15,30,"ukulele music accessories","Everything a new ukulele needs."],
+["Pickleball net set","Sports",80,200,"pickleball sports outdoors friends","A court anywhere with a flat driveway."],
+["Golf putting mat","Sports",30,80,"golf sports practice","Practice putts in the living room."],
+["Basketball return net","Sports",60,150,"basketball sports practice","Shoot and the ball comes back."],
+["Skateboard tool","Sports",15,25,"skateboarding tools","Tighten trucks anywhere."],
+["Camp hatchet","Outdoors",30,70,"camping outdoors bushcraft","Split kindling for the fire."],
+["Robot arm kit","Science",40,120,"robotics engineering build science","Build and program a little robot arm."],
+["Snap circuits set","Science",40,90,"electronics science kids circuits","Snap parts together to make a fan spin."],
+["Star wheel planisphere","Science",10,25,"stars astronomy space","Find any constellation tonight."],
+["Fantasy map journal","Books",15,30,"fantasy writing journal","Draw a world, then write in it."],
+["Audiobook credit","Books",15,30,"audiobooks listening reading","A book for the commute."],
+["Ramen bowl set","Food",25,50,"ramen noodles kitchen","Big bowls with chopsticks and spoons."],
+["Spice blend gift set","Food",20,45,"cooking spices kitchen","New flavors for weeknight dinners."],
+["Popcorn seasoning set","Food",15,30,"popcorn snacks movie night","Movie night, many flavors."],
+["Cold brew pitcher","Food",20,40,"coffee drinks","Smooth iced coffee by morning."],
+["Fingerless gloves","Style",15,30,"gloves winter clothes","Warm hands, free fingertips for phones."],
+["Puffer vest","Style",40,100,"jacket winter clothes","Warm without the bulk."],
+["Enamel pin set","Style",15,30,"pins accessories bags","Pins for a jacket or backpack."],
+["Fleece-lined leggings","Style",20,40,"clothes winter cozy","Cozy enough for cold walks."],
+["Under desk foot rest","Room",20,45,"desk comfort room setup","Comfier long homework sessions."],
+["Climbing gym day pass","Experiences",20,40,"climbing sports experience","Try bouldering for an afternoon."],
+["Aquarium visit tickets","Experiences",25,60,"ocean animals experience","Sharks and jellyfish up close."],
+["Cuticle oil pen","Beauty",8,18,"nails manicure self-care beauty","Quick nail care that fits in a bag."],
+["Heatless curl set","Beauty",15,30,"hair curls beauty","Curls overnight, no heat."],
+["Pocket multitool","Other",25,70,"tools handy everyday","Pliers, screwdrivers and an opener in one."],
+["Keychain tracker","Other",25,35,"keys tracker tech everyday","Never lose the keys again."],
+["Portable phone charger","Other",20,50,"phone battery travel","A full charge in a pocket."],
+["Desk mic arm","Tech",25,60,"streaming podcast desk tech","Mic up close, desk clear."],
+["Handheld console carrying case","Gaming",12,30,"gaming handheld travel console","Keeps a handheld safe on trips."],
+["Pinball tabletop game","Gaming",40,100,"arcade retro game","Flippers and lights on a table."],
+["Strategy war game","Gaming",40,90,"strategy tabletop games","Long games full of big decisions."],
+["Bonsai wiring tool kit","Making",20,45,"bonsai plants tools","Shape a tiny tree."],
+["Electronic music production course","Music",20,80,"music production beats course","Learn to make tracks start to finish."],
+["Bluetooth turntable","Music",80,200,"vinyl records music","Spin records through any speaker."],
+["Tennis ball machine rental","Sports",30,60,"tennis practice sports","An hour of nonstop rallies."],
+["Ice skating lesson","Experiences",25,60,"skating lessons winter experience","Glide with a coach's help."],
+["Hammock bug net","Outdoors",20,40,"hammock camping outdoors","Bug-free naps in the woods."],
+["Camp lantern","Outdoors",20,50,"camping light outdoors","Lights up the whole tent."],
+["Electronics component kit","Science",20,45,"electronics maker science","Resistors, LEDs and wires for projects."],
+["Cookbook for teens","Books",15,30,"cooking books recipes","Easy recipes they'll actually make."],
+["Bedside caddy","Room",15,30,"room organizing bed","Phone, book and remote within reach."],
+["Plant stand","Room",25,60,"plants decor room","Lift the plants into the sun."],
+["Rock climbing shoes rental day","Experiences",15,30,"climbing experience","A day on the wall."],
+["Jade face roller","Beauty",15,30,"skincare self care beauty","A cool roll for puffy mornings."],
+["Hair mask treatment","Beauty",15,35,"hair care beauty","Soft hair after one use."]
 ];
 
 const $=s=>document.querySelector(s);
@@ -1419,7 +1477,7 @@ function tones(c,notes,gap,vol,start,len){
     o.connect(g);g.connect(out);o.start(t);o.stop(t+(len||.5)+.05)});
 }
 // A quick buzz in the Play app (the phone skips it on silent or with touch vibration off).
-function haptic(kind){if(NATIVE&&S.snd!==false)try{window.Capacitor.nativePromise("WishwellSound","haptic",{kind}).catch(()=>{})}catch(e){}}
+function haptic(kind){if(NATIVE&&S.buzz!==false)try{window.Capacitor.nativePromise("WishwellSound","haptic",{kind}).catch(()=>{})}catch(e){}}
 // Values along an eased stroke, for the marker sound.
 function curve(n,f){const a=new Float32Array(n);for(let i=0;i<n;i++)a[i]=f(i/(n-1));return a}
 // Felt-tip marker drawing one loop (same as the web app): grainy noise through a bandpass that sweeps
@@ -1474,9 +1532,9 @@ function sparkle(el,n,fx,fy,host,far){
 }
 document.addEventListener("click",e=>{const m=e.target.closest&&e.target.closest(".deal .magic");if(m){magicChime();sparkle(m)}});
 const sndIcon=on=>`<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor"/>${on?'<path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/>':'<path d="m17 9 5 6M22 9l-5 6"/>'}</svg>`;
-function paintSnd(){const b=$("#sndBtn");if(!b)return;const on=S.snd!==false;b.innerHTML=sndIcon(on);b.setAttribute("aria-pressed",on?"true":"false");b.title=on?"Sounds and vibration on":"Sounds and vibration off"}
+function paintSnd(){const b=$("#sndBtn");if(!b)return;const on=S.snd!==false;b.innerHTML=sndIcon(on);b.setAttribute("aria-pressed",on?"true":"false");b.title=on?"Sounds on":"Sounds off"}
 paintSnd();
-$("#sndBtn").addEventListener("click",()=>{S.snd=S.snd===false;save();paintSnd();toast(S.snd?"Sounds and vibration on":"Sounds and vibration off");if(S.snd)circleFx()});
+$("#sndBtn").addEventListener("click",()=>{S.snd=S.snd===false;save();paintSnd();toast(S.snd?"Sounds on":"Sounds off");if(S.snd)circleFx()});
 const buyLink=(it,extra)=>`<a class="buy" href="${esc(shopUrl(it))}" target="_blank" rel="noopener sponsored" ${extra||""}>Buy<span class="pl">Paid link</span></a>`;
 const byId=id=>S.items.find(i=>i.id===id);
 const nm=()=>S.name.trim()||(S.forWho==="me"?"My":"Their");
@@ -2229,7 +2287,7 @@ async function renderSaved(){
   let rows=[];try{const r=await nat("lists");for(const l of (r.lists||[]).sort((a,b)=>b.at-a.at)){const g=await nat("getList",{id:l.id});if(g&&g.data){try{const o=JSON.parse(g.data);rows.push({id:l.id,o,at:l.at})}catch(e){}}}}catch(e){}
   box.innerHTML=rows.length?rows.map(r=>`<div class="row" style="align-items:center;margin:6px 0"><span style="flex:1 1 auto"><strong>${esc(listLabel(r.o))}</strong> <span class="small muted">${(r.o.kept||[]).length} circled · ${new Date(r.at).toLocaleDateString()}</span></span><button class="btn" type="button" data-open="${r.id}" style="min-height:40px">Open</button><button class="btn" type="button" data-del="${r.id}" style="min-height:40px">Delete</button></div>`).join(""):`<p class="small muted">No saved lists yet.</p>`;
 }
-const keepAcross=()=>({ageOk:S.ageOk,u13:S.u13,snd:S.snd,track:S.track,pastAsked:S.pastAsked,m:S.m});
+const keepAcross=()=>({ageOk:S.ageOk,u13:S.u13,snd:S.snd,buzz:S.buzz,track:S.track,pastAsked:S.pastAsked,m:S.m});
 async function stashCurrent(){
   if(!S.items.length&&!S.name)return true;
   S.listId=S.listId||newListId();
@@ -2336,6 +2394,10 @@ async function helpTag(){
   return any;
 }
 if(NATIVE){
+  /* Vibration has its own switch, on by default, so it keeps working with sounds off. Android's own
+     Touch feedback setting and silent mode still turn it off. */
+  const bz=$("#buzzT");$("#buzzLine").hidden=false;bz.checked=S.buzz!==false;
+  bz.addEventListener("change",()=>{S.buzz=bz.checked;save();if(bz.checked)haptic("tick");toast(bz.checked?"Vibration on":"Vibration off")});
   const h=$("#helpT");$("#helpLine").hidden=false;h.checked=helpOn();
   h.addEventListener("change",()=>{try{localStorage.setItem(HELP_KEY,h.checked?"on":"off")}catch(e){}if(h.checked){helpNext=0;helpTag().catch(()=>{})}toast(h.checked?"Thanks! Sorting ideas while the app is open.":"Idea sorting off")});
   setTimeout(()=>{helpTag().catch(()=>{})},5000);
