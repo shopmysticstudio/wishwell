@@ -130,7 +130,8 @@ async function loadPool() {
     const r = await fetch(BASE + "/pool", { method: "POST", headers: { "content-type": "application/json", "x-beta-code": code() }, body: "{}" });
     if (!r.ok) return null;
     const d = await r.json(); d.at = Date.now();
-    try { localStorage.setItem(POOL_KEY, JSON.stringify(d)); } catch (e) {}
+    // A partial pool (the server's database was unreachable) is used now but not kept.
+    if (!d.partial) try { localStorage.setItem(POOL_KEY, JSON.stringify(d)); } catch (e) {}
     usePool(d);
   } catch (e) { return null; }
   return W.pool;
