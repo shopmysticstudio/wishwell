@@ -11,7 +11,7 @@ const loose = `[ {"title": silver necklace, "category": Style, "lo": 20, "hi": 6
  {"title": "Star map print", "category": Room, "lo": 25, "hi": 45, "why": A night sky, framed, "search": star map print} ]`;
 let calls = [], answer = {};
 const AI = { async run(model) { calls.push(/8b/.test(model) ? "small" : "big"); return { response: answer[/8b/.test(model) ? "small" : "big"] }; } };
-const env = { AI, KV, BETA_ONLY: "false", BETA_CODE: "TESTCODE12", BETA_ROUNDS: "99", BETA_PER_NETWORK: "99", ALLOWED_ORIGINS: "https://shopmysticstudio.github.io" };
+const env = { AI, KV, AI_GUARD: "off", BETA_ONLY: "false", BETA_CODE: "TESTCODE12", BETA_ROUNDS: "99", BETA_PER_NETWORK: "99", ALLOWED_ORIGINS: "https://shopmysticstudio.github.io" };
 let ip = 0;
 const call = async body => {
   const r = await worker.fetch(new Request("https://w.example/", { method: "POST", body: JSON.stringify({ n: 2, ints: ["Space"], budget: "any", ...body }), headers: {

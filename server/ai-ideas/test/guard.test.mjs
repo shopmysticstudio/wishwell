@@ -1,0 +1,91 @@
+// Hard daily stops under the Workers Paid monthly amounts: the AI guard (stays inside the free
+// 10,000 neurons a day, priced high), and the D1, KV and request stops.
+// Run: node server/ai-ideas/test/guard.test.mjs   (Node 22 or newer)
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync, readdirSync } from "node:fs";
+const dir = process.argv[2] || new URL("..", import.meta.url).pathname.replace(/\/$/, "");
+const worker = (await import(dir + "/worker.js")).default;
+const T = worker._test;
+const sql = new DatabaseSync(":memory:");
+for (const f of readdirSync(dir + "/migrations").sort()) sql.exec(readFileSync(dir + "/migrations/" + f, "utf8"));
+sql.exec("CREATE TABLE IF NOT EXISTS ai_use (k TEXT PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0, exp INTEGER NOT NULL)");
+const named = args => { const o = {}; args.forEach((v, i) => o["?" + (i + 1)] = v); return o; };
+const prep = (q, a) => /\?\d/.test(q) ? [sql.prepare(q), [named(a)]] : [sql.prepare(q), a];
+const stmt = q => { const st = { q, args: [], bind(...a) { st.args = a; return st; },
+  async run() { const [p, a] = prep(q, st.args); const r = p.run(...a); return { meta: { rows_read: 1, rows_written: Number(r.changes) || 0 } }; },
+  async all() { const [p, a] = prep(q, st.args); const r = p.all(...a); return { results: r, meta: { rows_read: r.length + 1 } }; },
+  async first() { const [p, a] = prep(q, st.args); return p.get(...a) ?? null; } }; return st; };
+const DB = { prepare: stmt, async batch(list) { const out = []; for (const s of list) out.push(await s.run()); return out; } };
+const store = new Map();
+const KV = { async get(k) { return store.get(k) ?? null }, async put(k, v) { store.set(k, v) }, async delete(k) { store.delete(k) } };
+let aiCalls = 0;
+const AI = { async run() { aiCalls++; return { response: JSON.stringify([{ title: "Cozy throw blanket " + aiCalls, category: "Room", lo: 20, hi: 40, why: "Warm nights in", search: "throw blanket" }]) }; } };
+const env = { DB, KV, AI, BETA_ONLY: "false", BETA_CODE: "TESTCODE12", BETA_ROUNDS: "500", BACKUP_MODEL: "off", ALLOWED_ORIGINS: "https://shopmysticstudio.github.io" };
+const call = async (path, body) => {
+  const r = await worker.fetch(new Request("https://w.example" + path, { method: "POST", body: JSON.stringify(body), headers: {
+    Origin: "https://shopmysticstudio.github.io", "content-type": "application/json", "CF-Connecting-IP": "1.2.3.4", "x-beta-code": "TESTCODE12", "x-device-id": "deviceGUARD000000001" } }), env, { waitUntil() {} });
+  return [r.status, await r.json().catch(() => null), r];
+};
+const day = new Date().toISOString().slice(0, 10);
+const get = k => (sql.prepare("SELECT n FROM ai_use WHERE k = ?").get(k) || {}).n || 0;
+
+// The guess is high: a big-model round with 1,200 output tokens is at least 246 neurons from the output alone.
+const g70 = T.aiGuess("@cf/meta/llama-3.3-70b-instruct-fp8-fast", { messages: [{ role: "user", content: "x".repeat(3000) }], max_tokens: 1200 });
+assert.ok(g70 >= 246 + 26 && g70 < 320, "70B guess " + g70);
+assert.ok(T.aiGuess("@cf/meta/llama-3.1-8b-instruct-fp8-fast", { messages: [], max_tokens: 900 }) >= 31);
+assert.ok(T.aiGuess("@cf/some/new-model", { messages: [], max_tokens: 1000 }) >= 204, "an unknown model is priced like the big one");
+assert.ok(T.aiGuess("@cf/meta/llama-4-scout-17b-16e-instruct", { messages: [{ role: "user", content: [{ type: "image_url", image_url: { url: "data:" + "A".repeat(200000) } }] }], max_tokens: 900 }) < 200, "a photo counts as 2,000 tokens, not its bytes");
+
+// A day's first guard starts from the calls already made today, priced high.
+sql.exec(`INSERT INTO ai_use (k, n, exp) VALUES ('calls:${day}:ideas:llama-3.3-70b-instruct-fp8-fast', 20, 9999999999), ('calls:${day}:ideas:llama-3.1-8b-instruct-fp8-fast', 10, 9999999999)`);
+assert.equal(await T.aiReserve(env, 100), true);
+assert.equal(get("aiguard:" + day), 20 * 300 + 10 * 45 + 100);
+// Rounds go on until the next one would pass 9,000, then AI answers like Cloudflare's out-of-allocation.
+let s, b, n = 0;
+for (; n < 40; n++) { [s, b] = await call("/", { n: 5, ints: ["Reading"], age: "adult" }); if (s !== 200) break; }
+assert.equal(s, 429); assert.equal(b.error, "ai_unavailable");
+assert.ok(n >= 8 && n <= 12, "rounds before the stop: " + n);
+const callsAtStop = aiCalls;
+assert.ok(get("aiguard:" + day) <= 9000, "never past the stop: " + get("aiguard:" + day));
+[s] = await call("/", { n: 5, ints: ["Reading"], age: "adult" }); assert.equal(s, 429); assert.equal(aiCalls, callsAtStop, "no AI call once stopped");
+// The nightly jobs see the guarded total and make no call.
+assert.ok((await T.aiLeft(env)) < 0);
+// A higher stop set in the dashboard is respected; a guess bigger than the whole stop never runs.
+assert.equal(await T.aiReserve({ ...env, AI_DAILY_STOP: "50" }, 60), false);
+
+// D1 writes past the daily stop: queries fail like D1's own limit, and the site still answers.
+await T.readsToday(env, true);
+T.USE.pend.writes = 0;
+const stopEnv = { ...env, D1_WRITES_STOP: "5" };
+T.USE.total.writes = 6;
+const r1 = await worker.fetch(new Request("https://w.example/rank", { method: "POST", body: JSON.stringify({ n: 8, ints: ["Puzzles"], budget: "any", age: "toddler" }), headers: { Origin: "https://shopmysticstudio.github.io", "content-type": "application/json", "CF-Connecting-IP": "1.2.3.4" } }), stopEnv, { waitUntil() {} });
+const j1 = await r1.json(); assert.equal(r1.status, 200, JSON.stringify(j1)); assert.ok(j1.ideas.length >= 3, "starter ideas past the write stop " + JSON.stringify(j1).slice(0, 300));
+assert.equal(T.overStop(stopEnv), "writes");
+assert.equal(T.RD.blocked, day);
+T.USE.total.writes = 0; T.RD.blocked = "";
+
+// KV and requests past their stops: a clean busy with CORS, nothing else runs.
+for (const [kind, name] of [["kvr", "KV_READS_STOP"], ["kvw", "KV_WRITES_STOP"], ["reqs", "REQUESTS_STOP"]]) {
+  T.USE.total[kind] = 1000;
+  const before = aiCalls;
+  const r = await worker.fetch(new Request("https://w.example/", { method: "POST", body: JSON.stringify({ n: 5 }), headers: { Origin: "https://shopmysticstudio.github.io", "content-type": "application/json", "CF-Connecting-IP": "1.2.3.4", "x-beta-code": "TESTCODE12" } }), { ...env, [name]: "10" }, { waitUntil() {} });
+  assert.equal(r.status, 429, kind); assert.equal((await r.json()).error, "ai_busy"); assert.equal(r.headers.get("Access-Control-Allow-Origin"), "https://shopmysticstudio.github.io");
+  assert.equal(aiCalls, before);
+  T.USE.total[kind] = 0;
+}
+// The pool snapshot is read from and written to KV, and those are counted too.
+T.AIG.seeded = false; sql.exec(`DELETE FROM ai_use WHERE k LIKE 'aiguard:%'`); sql.exec(`DELETE FROM ai_use WHERE k LIKE 'calls:%'`);
+const kv0 = T.USE.pend.kvr + T.USE.total.kvr;
+Object.assign(T.SNAP, { d: null, at: 0, built: 0, down: 0 });
+await worker.fetch(new Request("https://w.example/rank", { method: "POST", body: JSON.stringify({ n: 5, ints: ["Reading"], budget: "any", age: "adult" }), headers: { Origin: "https://shopmysticstudio.github.io", "content-type": "application/json", "CF-Connecting-IP": "9.9.9.9" } }), { ...env, POOL_SNAP_HOURS: "6" }, { waitUntil() {} });
+assert.ok(T.USE.pend.kvr + T.USE.total.kvr > kv0, "KV reads counted");
+// Requests and KV calls are counted into ai_use.
+await T.readsToday(env, true);
+assert.ok(get("reqs:" + day) > 10, "requests counted " + get("reqs:" + day));
+assert.ok(get("writes:" + day) > 0, "writes " + get("writes:" + day));
+// The nightly job does nothing past a stop.
+T.USE.total.reqs = 1e9;
+aiCalls = 0; await worker.scheduled({}, { ...env, REQUESTS_STOP: "10" }, { waitUntil(p) { return p; } });
+assert.equal(aiCalls, 0);
+console.log("guard tests passed");

@@ -16,7 +16,7 @@ globalThis.fetch = async (url, init) => {
   const s = SALES[b.get("license_key")];
   return new Response(JSON.stringify(s ? { success: true, uses: 1, purchase: { email: s.email, refunded: !!s.refunded, chargebacked: false, disputed: false } } : { success: false, message: "That license does not exist" }));
 };
-const env = { AI, KV, BETA_ONLY: "false", BACKUP_MODEL: "off", GUMROAD_PRODUCT_ID: "PRODUCT-ID", PASS_DAILY: "3", PASS_WEEKLY: "5", PASS_DEVICES: "3", PASS_BAD_TRIES: "4",
+const env = { AI, KV, AI_GUARD: "off", BETA_ONLY: "false", BACKUP_MODEL: "off", GUMROAD_PRODUCT_ID: "PRODUCT-ID", PASS_DAILY: "3", PASS_WEEKLY: "5", PASS_DEVICES: "3", PASS_BAD_TRIES: "4",
   ALLOWED_ORIGINS: "https://shopmysticstudio.github.io" };
 const ctx = { waitUntil() {} };
 const H = (dev, ip, extra) => ({ Origin: "https://shopmysticstudio.github.io", "content-type": "application/json", "x-device-id": dev, "CF-Connecting-IP": ip, ...(extra || {}) });

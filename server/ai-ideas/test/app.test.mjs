@@ -11,7 +11,7 @@ globalThis.fetch = async (url, init) => {
   const ok = b.get("license_key") === "GOODKEY1-AAAA-BBBB-CCCC";
   return new Response(JSON.stringify(ok ? { success: true, uses: 1, purchase: { email: "buyer@example.com", refunded: false, chargebacked: false, disputed: false } } : { success: false }));
 };
-const env = { AI, KV, BETA_ONLY: "false", BACKUP_MODEL: "off", GUMROAD_PRODUCT_ID: "P", ALLOWED_ORIGINS: "https://shopmysticstudio.github.io", APP_ORIGINS: "https://localhost" };
+const env = { AI, KV, AI_GUARD: "off", BETA_ONLY: "false", BACKUP_MODEL: "off", GUMROAD_PRODUCT_ID: "P", ALLOWED_ORIGINS: "https://shopmysticstudio.github.io", APP_ORIGINS: "https://localhost" };
 const ctx = { waitUntil() {} };
 const call = (path, origin, extra, method = "POST", body = { n: 1 }) => worker.fetch(new Request("https://w.example" + path, { method, body: method === "POST" ? JSON.stringify(body) : undefined,
   headers: { Origin: origin, "content-type": "application/json", "x-device-id": "deviceAPP000000000001", "CF-Connecting-IP": "7.7.7.7", ...(extra || {}) } }), env, ctx);

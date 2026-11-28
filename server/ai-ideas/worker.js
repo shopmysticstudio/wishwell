@@ -683,7 +683,7 @@ const statsDay = env => new Date(Date.now() - num(env.TRIAL_DAY_START_HOUR_UTC, 
      fail:<day>:<job>:<model>   calls that failed (a time-out still counts as failed, though it may have used some)
    Kept 40 days. Read them with: SELECT k, n FROM ai_use WHERE k LIKE 'use:2026-11-28:%' */
 // Neurons per million input and output tokens (Workers AI pricing, Nov 2026), for replies without a neuron count.
-const NEURON_RATES = [[/llama-3\.3-70b-instruct-fp8-fast/, 26668, 204805], [/llama-3\.1-8b-instruct-fp8-fast/, 4119, 34868]];
+const NEURON_RATES = [[/llama-3\.3-70b-instruct-fp8-fast/, 26668, 204805], [/llama-3\.1-8b-instruct-fp8-fast/, 4119, 34868], [/llama-4-scout-17b-16e-instruct/, 24545, 77273]];
 async function logAiUse(env, job, model, out, failed) {
   if (!env.DB) return;
   const day = today(), m = String(model).split("/").pop().slice(0, 40), exp = Math.floor(Date.now() / 1000) + 40 * 86400;
@@ -699,12 +699,69 @@ async function logAiUse(env, job, model, out, failed) {
   if (neurons > 0) add.push(["use", neurons]);
   const q = "INSERT INTO ai_use (k, n, exp) VALUES (?1, ?2, ?3) ON CONFLICT(k) DO UPDATE SET n = ai_use.n + excluded.n, exp = excluded.exp";
   try { await runAll(env.DB, add.map(([kind, n]) => env.DB.prepare(q).bind(kind + ":" + day + ":" + job + ":" + m, n, exp))); } catch (e) {}
+  return neurons;
+}
+/* AI guard: Workers Paid bills Workers AI past the free 10,000 neurons a day (UTC), and the usage the
+   replies report runs far below what Cloudflare counts. So before every call the Worker sets aside a
+   high guess (input at 3 characters a token, an image as 2,000 tokens, and the whole max_tokens as
+   output, at the model's rate; an unknown model at the 70B rate) in ai_use aiguard:<day>, and refuses
+   the call, like Cloudflare's own "4006" out-of-allocation error, once the day would pass AI_DAILY_STOP
+   (9,000 unless set). A failed call keeps its share. A day's first guard starts from the calls already
+   made that day, priced the same way. */
+const AI_DAILY_STOP = 9000;
+function aiGuess(model, input) {
+  const r = NEURON_RATES.find(x => x[0].test(String(model))) || [null, 26668, 204805];
+  let chars = 0, imgs = 0;
+  const walk = v => {
+    if (typeof v === "string") chars += v.length;
+    else if (Array.isArray(v)) v.forEach(walk);
+    else if (v && typeof v === "object") { if (v.type === "image_url" || v.image_url || v.image) { imgs++; return; } for (const k in v) walk(v[k]); }
+  };
+  walk(input && (input.messages || input.prompt));
+  const tin = Math.ceil(chars / 3) + imgs * 2000, tout = num(input && input.max_tokens, 2048);
+  return Math.max(1, Math.ceil(tin * r[1] / 1e6 + tout * r[2] / 1e6));
+}
+const AIG = { day: "", seeded: false };
+async function aiGuardSeed(db, day, exp) {
+  if (AIG.day === day && AIG.seeded) return;
+  if (await db.prepare("SELECT n FROM ai_use WHERE k = ?1").bind("aiguard:" + day).first()) { Object.assign(AIG, { day, seeded: true }); return; }
+  const r = await db.prepare("SELECT SUM(n * CASE WHEN k LIKE '%70b%' THEN 300 WHEN k LIKE '%8b%' THEN 45 WHEN k LIKE '%scout%' THEN 120 ELSE 300 END) AS n FROM ai_use WHERE k >= ?1 AND k < ?2")
+    .bind("calls:" + day + ":", "calls:" + day + ";").first();
+  const n = Math.round(Number(r && r.n) || 0);
+  await db.prepare("INSERT OR IGNORE INTO ai_use (k, n, exp) VALUES (?1, ?2, ?3)").bind("aiguard:" + day, n, exp).run();
+  Object.assign(AIG, { day, seeded: true });
+}
+// Sets aside guess neurons for today. Returns false (refuse the call) past the stop or when D1 can't say.
+async function aiReserve(env, guess) {
+  const db = env.DB;
+  // Only a setup with no database at all (the tests) can turn the guard off.
+  if (!db) return String(env.AI_GUARD || "") === "off";
+  const day = today(), exp = Math.floor(Date.now() / 1000) + 40 * 86400, cap = num(env.AI_DAILY_STOP, AI_DAILY_STOP);
+  if (guess > cap) return false;
+  try {
+    await ensureUseTable(db.__db || db);
+    const take = () => db.prepare("UPDATE ai_use SET n = n + ?2 WHERE k = ?1 AND n + ?2 <= ?3 RETURNING n").bind("aiguard:" + day, guess, cap).first();
+    await aiGuardSeed(db, day, exp);
+    let row = await take();
+    // No row at all (gone since this isolate seeded it): seed again and try once more.
+    if (!row && !await db.prepare("SELECT n FROM ai_use WHERE k = ?1").bind("aiguard:" + day).first()) { AIG.seeded = false; await aiGuardSeed(db, day, exp); row = await take(); }
+    return !!row;
+  } catch (e) { return false; }
+}
+// Today's guarded total, or 0 when there is none yet.
+async function aiGuardUsed(env) {
+  const row = await env.DB.prepare("SELECT n FROM ai_use WHERE k = ?1").bind("aiguard:" + today()).first().catch(() => null);
+  return row ? Number(row.n) || 0 : 0;
 }
 async function aiRun(env, job, model, input) {
+  const guess = aiGuess(model, input);
+  if (!await aiReserve(env, guess)) throw new Error("4006: Wishwell daily AI stop reached (free allocation kept)");
   let out;
   try { out = await env.AI.run(model, input); }
   catch (e) { await logAiUse(env, job, model, null, true); throw e; }
-  await logAiUse(env, job, model, out, false);
+  const got = await logAiUse(env, job, model, out, false);
+  // A reply that reports more than the guess adds the difference.
+  if (got > guess) await env.DB.prepare("UPDATE ai_use SET n = n + ?2 WHERE k = ?1").bind("aiguard:" + today(), got - guess).run().catch(() => {});
   return out;
 }
 
@@ -1040,35 +1097,82 @@ async function poolList(db) {
      /tagwork and /node read the snapshot, and check only the few keys they need against D1.
      POOL_SNAP_HOURS = 0 (or unset) reads the pool live each time, as tests and local runs do. */
 const RD = { day: "", pend: 0, total: 0, at: 0, blocked: "" };
+/* Daily hard stops, kept well under the Workers Paid monthly amounts divided by 31 (D1 25B rows read
+   and 50M rows written, KV 10M reads and 1M writes, 10M requests), so a month can't go over even at the
+   stop every day. Counted per isolate and added to ai_use (reads:<day>, writes:<day>, kvr:<day>,
+   kvw:<day>, reqs:<day>) every few minutes. Past a D1 stop every query fails like D1's own limit (the
+   site gets starter ideas); past a KV or request stop the Worker answers busy until midnight UTC. */
+const STOPS = { reads: ["D1_READS_STOP", 300e6], writes: ["D1_WRITES_STOP", 800000], kvr: ["KV_READS_STOP", 150000], kvw: ["KV_WRITES_STOP", 15000], reqs: ["REQUESTS_STOP", 150000] };
+const USE = { pend: { writes: 0, kvr: 0, kvw: 0, reqs: 0 }, total: { writes: 0, kvr: 0, kvw: 0, reqs: 0 } };
 const readLimitErr = e => /7500|rows? read|row read|daily limit|exceeded/i.test(String(e && e.message || e));
-function meter(r) { const n = Number(r && r.meta && r.meta.rows_read); if (n > 0) RD.pend += n; return r; }
+function meter(r) {
+  const m = r && r.meta, n = Number(m && m.rows_read), w = Number(m && m.rows_written);
+  if (n > 0) RD.pend += n;
+  if (w > 0) USE.pend.writes += w;
+  return r;
+}
 function noteFail(e) { if (readLimitErr(e)) RD.blocked = today(); throw e; }
+const used = kind => kind === "reads" ? RD.total + RD.pend : USE.total[kind] + USE.pend[kind];
+const stopAt = (env, kind) => num(env[STOPS[kind][0]], STOPS[kind][1]);
+// The first stop reached today, or "".
+function overStop(env) {
+  if (RD.day !== today()) return "";
+  for (const kind of Object.keys(STOPS)) if (used(kind) >= stopAt(env, kind)) return kind;
+  return "";
+}
+let stopEnv = {};
+function d1Gate() {
+  const k = overStop(stopEnv);
+  if (k === "reads" || k === "writes") { RD.blocked = today(); throw new Error("D1 daily limit exceeded (Wishwell guard: " + k + ")"); }
+}
 function metered(db) {
   if (!db || db.__m) return db;
   const wrap = s => ({ __s: s, bind: (...a) => wrap(s.bind(...a)),
-    all: () => s.all().then(meter, noteFail), run: () => s.run().then(meter, noteFail),
-    first: (...a) => s.first(...a).catch(noteFail), raw: (...a) => s.raw(...a).catch(noteFail) });
+    all: () => { d1Gate(); return s.all().then(meter, noteFail); }, run: () => { d1Gate(); return s.run().then(meter, noteFail); },
+    first: (...a) => { d1Gate(); return s.first(...a).catch(noteFail); }, raw: (...a) => { d1Gate(); return s.raw(...a).catch(noteFail); } });
   return { __m: true, __db: db, prepare: q => wrap(db.prepare(q)),
     batch: async st => {
+      d1Gate();
       if (typeof db.batch !== "function") { const out = []; for (const x of st) out.push(await x.run()); return out; }
       const r = await db.batch(st.map(x => x.__s || x)).catch(noteFail);
       for (const x of r || []) meter(x);
       return r;
     } };
 }
+// KV with every read and write counted (a delete counts as a write). Past a KV stop it throws.
+function meteredKV(kv, env) {
+  if (!kv || kv.__m) return kv;
+  const gate = kind => { USE.pend[kind]++; if (RD.day === today() && used(kind) > stopAt(env, kind)) throw new Error("kv daily stop (" + kind + ")"); };
+  return { __m: true, __kv: kv,
+    get: (...a) => { try { gate("kvr"); } catch (e) { return Promise.reject(e); } return kv.get(...a); },
+    getWithMetadata: (...a) => { try { gate("kvr"); } catch (e) { return Promise.reject(e); } return kv.getWithMetadata(...a); },
+    list: (...a) => { try { gate("kvr"); } catch (e) { return Promise.reject(e); } return kv.list(...a); },
+    put: (...a) => { try { gate("kvw"); } catch (e) { return Promise.reject(e); } return kv.put(...a); },
+    delete: (...a) => { try { gate("kvw"); } catch (e) { return Promise.reject(e); } return kv.delete(...a); } };
+}
+// Adds this isolate's counts to today's totals (every 5 minutes, or sooner when a lot has piled up),
+// and returns today's rows read.
 async function readsToday(env, force) {
   const day = today();
-  if (RD.day !== day) Object.assign(RD, { day, pend: 0, total: 0, at: 0, blocked: "" });
+  if (RD.day !== day) {
+    Object.assign(RD, { day, pend: 0, total: 0, at: 0, blocked: "" });
+    for (const k in USE.pend) { USE.pend[k] = 0; USE.total[k] = 0; }
+  }
   const db = env.DB && (env.DB.__db || env.DB);
-  if (db && (force || RD.pend >= 20000 || Date.now() - RD.at > 5 * 60e3)) {
-    const add = RD.pend; RD.pend = 0; RD.at = Date.now();
+  const big = RD.pend >= 20000 || USE.pend.writes >= 2000 || USE.pend.kvr >= 2000 || USE.pend.kvw >= 200 || USE.pend.reqs >= 2000;
+  if (db && (force || big || Date.now() - RD.at > 5 * 60e3)) {
+    const add = { reads: RD.pend, ...USE.pend };
+    RD.pend = 0; for (const k in USE.pend) USE.pend[k] = 0; RD.at = Date.now();
     try {
       await ensureUseTable(db);
-      const r = add > 0
-        ? await db.prepare("INSERT INTO ai_use (k, n, exp) VALUES (?1, ?2, ?3) ON CONFLICT(k) DO UPDATE SET n = ai_use.n + excluded.n RETURNING n").bind("reads:" + day, add, Math.floor(Date.now() / 1000) + 40 * 86400).first()
-        : await db.prepare("SELECT n FROM ai_use WHERE k = ?1").bind("reads:" + day).first();
-      if (r) RD.total = Number(r.n) || 0;
-    } catch (e) { RD.pend += add; if (readLimitErr(e)) RD.blocked = day; }
+      const exp = Math.floor(Date.now() / 1000) + 40 * 86400, keys = Object.keys(STOPS).map(k => k + ":" + day);
+      const st = Object.keys(STOPS).filter(k => add[k] > 0).map(k => db.prepare("INSERT INTO ai_use (k, n, exp) VALUES (?1, ?2, ?3) ON CONFLICT(k) DO UPDATE SET n = ai_use.n + excluded.n").bind(k + ":" + day, add[k], exp));
+      if (st.length) { if (typeof db.batch === "function") await db.batch(st); else for (const x of st) await x.run(); }
+      const rows = (await db.prepare("SELECT k, n FROM ai_use WHERE k IN (?1, ?2, ?3, ?4, ?5)").bind(...keys).all()).results || [];
+      // The flush's own writes are counted too.
+      USE.pend.writes += st.length;
+      for (const r of rows) { const kind = String(r.k).split(":")[0]; if (kind === "reads") RD.total = Number(r.n) || 0; else if (kind in USE.total) USE.total[kind] = Number(r.n) || 0; }
+    } catch (e) { RD.pend += add.reads; for (const k in USE.pend) USE.pend[k] += add[k]; if (readLimitErr(e)) RD.blocked = day; }
   }
   return RD.total + RD.pend;
 }
@@ -1188,8 +1292,9 @@ async function aiLeft(env) {
   const day = today();
   const used = await env.DB.prepare("SELECT SUM(n) AS n, COUNT(*) AS c FROM ai_use WHERE k >= ?1 AND k < ?2").bind("use:" + day + ":", "use:" + day + ";").first();
   const calls = await env.DB.prepare("SELECT SUM(n) AS n FROM ai_use WHERE k >= ?1 AND k < ?2").bind("calls:" + day + ":", "calls:" + day + ";").first();
-  if ((calls && calls.n) && !(used && used.c)) return null;
-  return num(env.DAILY_NEURONS, DAILY_NEURONS) - ((used && used.n) || 0) - num(env.GAP_MARGIN, 3000);
+  const guarded = await aiGuardUsed(env);
+  if ((calls && calls.n) && !(used && used.c) && !guarded) return null;
+  return num(env.DAILY_NEURONS, DAILY_NEURONS) - Math.max((used && used.n) || 0, guarded) - num(env.GAP_MARGIN, 3000);
 }
 // Nightly, after gapFill: gift map scores for pool ideas that have none, with leftover daily AI only.
 async function mapFill(env) {
@@ -1219,8 +1324,9 @@ async function gapFill(env) {
   const day = today();
   const used = await env.DB.prepare("SELECT SUM(n) AS n, COUNT(*) AS c FROM ai_use WHERE k >= ?1 AND k < ?2").bind("use:" + day + ":", "use:" + day + ";").first();
   const calls = await env.DB.prepare("SELECT SUM(n) AS n FROM ai_use WHERE k >= ?1 AND k < ?2").bind("calls:" + day + ":", "calls:" + day + ";").first();
-  if ((calls && calls.n) && !(used && used.c)) return { ran: 0, reason: "use_unknown" };
-  const left = num(env.DAILY_NEURONS, DAILY_NEURONS) - ((used && used.n) || 0) - num(env.GAP_MARGIN, 3000);
+  const guarded = await aiGuardUsed(env);
+  if ((calls && calls.n) && !(used && used.c) && !guarded) return { ran: 0, reason: "use_unknown" };
+  const left = num(env.DAILY_NEURONS, DAILY_NEURONS) - Math.max((used && used.n) || 0, guarded) - num(env.GAP_MARGIN, 3000);
   const per = num(env.GAP_COST, 150);
   const max = Math.min(num(env.GAP_TERMS, 6), Math.floor(left / per));
   if (max < 1) return { ran: 0, reason: "no_room", left };
@@ -1728,10 +1834,13 @@ async function nodeHandle(request, env, path) {
 /* ---------- handler ---------- */
 export default {
   // For tests only; not used by Cloudflare.
-  _test: { SNAP, RD, readsToday, poolSnap, nodeTerm, NODE_BAD, rankPool, withSeeds, thinTerms, tagOf, voteStatements, tagWork, agreedVotes, poolList, findingStatements, gapFill, mapFill, aiLeft, gapTerm, cleanDeck, wildCount, catCap, properNames, mapItems, mapMessages, parseFactors, mapList, MAP_TABLE, cleanLog, logStatements, crowdCategories, closeness, cleanCode, listCodes, cleanHit, crowdHints, genericKind, readPayload, buildMessages, parseIdeas, poolRecord, poolStatements, signalStatements, ideaKey, network, reserve, windows, parsePhoto, photoMessages },
+  _test: { SNAP, RD, USE, STOPS, overStop, aiGuess, aiReserve, AIG, readsToday, poolSnap, nodeTerm, NODE_BAD, rankPool, withSeeds, thinTerms, tagOf, voteStatements, tagWork, agreedVotes, poolList, findingStatements, gapFill, mapFill, aiLeft, gapTerm, cleanDeck, wildCount, catCap, properNames, mapItems, mapMessages, parseFactors, mapList, MAP_TABLE, cleanLog, logStatements, crowdCategories, closeness, cleanCode, listCodes, cleanHit, crowdHints, genericKind, readPayload, buildMessages, parseIdeas, poolRecord, poolStatements, signalStatements, ideaKey, network, reserve, windows, parsePhoto, photoMessages },
 
   async scheduled(event, env, ctx) {
-    env = { ...env, DB: metered(env.DB) };
+    env = { ...env, DB: metered(env.DB), KV: meteredKV(env.KV, env) };
+    stopEnv = env;
+    await readsToday(env, true).catch(() => {});
+    if (overStop(env)) return;
     // The nightly jobs, then a fresh pool snapshot with what they added.
     ctx.waitUntil(gapFill(env).catch(() => {}).then(() => mapFill(env)).catch(() => {})
       .then(() => snapOn(env) ? snapRefresh(env, true) : null).catch(() => {}).then(() => readsToday(env, true)).catch(() => {}));
@@ -1741,8 +1850,15 @@ export default {
   // daily limit, for one) answers a clean busy with CORS headers instead of an error page, so the site
   // and the app fall back to starter ideas.
   async fetch(request, env, ctx) {
-    env = { ...env, DB: metered(env.DB) };
-    try { return await handle(request, env, ctx); }
+    env = { ...env, DB: metered(env.DB), KV: meteredKV(env.KV, env) };
+    stopEnv = env;
+    USE.pend.reqs++;
+    try {
+      await readsToday(env).catch(() => {});
+      const k = overStop(env);
+      if (k === "reqs" || k === "kvr" || k === "kvw") throw new Error("daily stop (" + k + ")");
+      return await handle(request, env, ctx);
+    }
     catch (e) {
       const origin = request.headers.get("Origin") || "";
       const ok = String(env.ALLOWED_ORIGINS || "https://shopmysticstudio.github.io").split(",").concat(String(env.APP_ORIGINS || "").split(",")).map(x => x.trim()).filter(Boolean).includes(origin);

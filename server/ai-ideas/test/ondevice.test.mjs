@@ -98,7 +98,7 @@ assert.equal(sql.prepare("SELECT kept FROM finding_matches WHERE term = 'space a
 
 // Gap job: fills words reported twice, within what's left of the day, and logs its use.
 await call("/findings", { gaps: [h("bluey")] });
-sql.exec(`INSERT INTO ai_use (k, n, exp) VALUES ('use:${day}:ideas:x', 9500, 0), ('calls:${day}:ideas:x', 40, 0)`);
+sql.exec(`INSERT INTO ai_use (k, n, exp) VALUES ('use:${day}:ideas:x', 9500, 0), ('calls:${day}:ideas:x', 4, 0)`);
 env.THIN_FILL = "off";
 let r = await worker._test.gapFill(env);
 assert.equal(r.ran, 0, "no room left after the margin");

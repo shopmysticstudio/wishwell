@@ -15,7 +15,7 @@ const store = new Map();
 const KV = { async get(k) { return store.get(k) ?? null }, async put(k, v) { store.set(k, v) } };
 let fail = false;
 const AI = { async run() { if (fail) throw new Error("boom"); return { response: JSON.stringify([{ title: "Cozy throw blanket " + Math.random(), category: "Room", lo: 20, hi: 40, why: "Warm nights in", search: "throw blanket" }]) } } };
-const env = { AI, KV, DB, BETA_ONLY: "false", BACKUP_MODEL: "off", TRIAL_DAILY: "2", TRIAL_WEEKLY: "10", TRIAL_DAY_START_HOUR_UTC: "5",
+const env = { AI, KV, DB, AI_DAILY_STOP: "1000000", BETA_ONLY: "false", BACKUP_MODEL: "off", TRIAL_DAILY: "2", TRIAL_WEEKLY: "10", TRIAL_DAY_START_HOUR_UTC: "5",
   TRIAL_ROUNDS: "3", TRIAL_PER_NETWORK: "off", TRIAL_NET_DAILY: "off", TRIAL_NET_WEEKLY: "off", BETA_ROUNDS: "15", BETA_PER_NETWORK: "off", BETA_CODE: "TEST-CODE-1234", ALLOWED_ORIGINS: "https://shopmysticstudio.github.io" };
 const ctx = { waitUntil() {} };
 const realNow = Date.now;
