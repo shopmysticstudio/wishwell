@@ -32,4 +32,10 @@ const got = T.parseFactors({ response: '[{"i":0,"kid":1,"teen":0,"adult":0,"ints
 assert.deepEqual(got[0].f.ages, ["toddler", "preschool"]); assert.equal(got[0].f.notech, 1); assert.deepEqual(got[0].f.life, ["music fan"]); assert.equal(got[0].f.kind, "xylophone");
 const d2 = { pool: [P("Wooden xylophone", "Music", 20, 40, 0)], f: { "wooden xylophone": got[0].f } };
 assert.deepEqual(titles(T.rankPool(d2, q({ ints: ["Music"], age: "toddler" }), 4)), ["Wooden xylophone"]);
+// Interests to avoid ("doesn't like cooking"): ideas tagged for them are left out, unless the quiz picked that interest.
+const av = T.readPayload({ avoid: ["Cooking", "Puzzles", "Nonsense"] });
+assert.deepEqual(av.avoid, ["Cooking", "Puzzles"]);
+const fam = { ints: ["Friends and parties", "Sports"], age: "adult", budget: "75" };
+for (let i = 0; i < 5; i++) assert.ok(!T.rankPool(data, q({ ...fam, avoid: ["Cooking", "Puzzles"] }), 8).some(x => { const t = T.tagOf(data, data.pool.find(p => p.t === x.title)); return t && t.i.some(n => n === "Cooking" || n === "Puzzles"); }));
+assert.ok(T.rankPool(data, q({ ints: ["Cooking"], age: "adult", avoid: ["Cooking"] }), 8).length > 0, "a picked interest wins over avoid");
 console.log("matcher tests passed");

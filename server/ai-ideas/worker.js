@@ -199,7 +199,9 @@ function readPayload(raw) {
     seen: list(p.seen, 120, 80),
     // Topic words the device picked from the details (from a fixed list, never the typed text) and a no-tech ask.
     want: list(p.want, 12, 30).map(w => w.toLowerCase()).filter(w => LIFE.includes(w) || INTERESTS.some(i => i.toLowerCase() === w) || /^[a-z]{3,20}$/.test(w)),
-    notech: p.notech === true || p.notech === 1
+    notech: p.notech === true || p.notech === 1,
+    // Interests the Details box says they don't like ("doesn't like cooking or puzzles"): ideas tagged only for those are left out.
+    avoid: INTERESTS.filter(i => list(p.avoid, 8, 30).includes(i))
   };
 }
 
@@ -1170,7 +1172,8 @@ async function thinTerms(db, max) {
 // tags that the gift map agrees with, words shared with what they kept or told us, and what others kept.
 /* ---------- starter ideas (written by hand, not from anyone's rounds) ----------
    Broad gift ideas for ages and interests the saved pool barely covered: babies, toddlers, preschoolers,
-   kids, new parents, cooks, music and theater fans, readers, grad students, travelers, collectors, candy lovers and frog fans. They carry no
+   kids, new parents, cooks, music and theater fans, readers, grad students, travelers, collectors, candy lovers, frog fans,
+   sports fans, homebodies, walkers and people who want easy gadgets. They carry no
    counts, so they never pass as ideas people kept; /rank marks them "seed". Prices are typical US ranges.
    Each row: title, category, lo, hi, interests, ages ("13+" means teen and up, "18+" adults). */
 const KID_AGES = ["baby", "toddler", "preschool", "kid"];
@@ -1320,7 +1323,26 @@ const SEED_ROWS = [
   ["Spooky Christmas ornament set", "Room", 15, 35, "Movies and shows,Room setup", "13+"],
   ["Gothic holiday coffee mug", "Food", 12, 25, "Coffee and tea,Movies and shows", "13+"],
   ["Spooky holiday movie night kit", "Food", 20, 45, "Movies and shows,Friends and parties", "13+"],
-  ["Pocket keychain multi-tool", "Other", 15, 35, "Tech,Travel", "18+"]
+  ["Pocket keychain multi-tool", "Other", 15, 35, "Tech,Travel", "18+"],
+  // Sports fans, homebodies, walkers, and gadgets that need little or no setup
+  ["Football team throw blanket", "Room", 30, 60, "Sports,Room setup", "13+"],
+  ["Football team hoodie", "Style", 35, 70, "Sports,Style", "13+"],
+  ["Football team coffee mug", "Food", 12, 25, "Sports,Coffee and tea", "13+"],
+  ["Game day snack box", "Food", 25, 50, "Sports,Friends and parties", "13+"],
+  ["Heated throw blanket", "Room", 40, 75, "Room setup,Self-care", "18+"],
+  ["Plush slipper boots", "Style", 25, 50, "Self-care,Style", "13+"],
+  ["Fleece-lined robe", "Style", 35, 70, "Self-care,Style", "13+"],
+  ["Heated foot warmer", "Room", 35, 70, "Self-care", "18+"],
+  ["Easy big-button TV remote", "Tech", 15, 30, "Tech,Movies and shows", "18+"],
+  ["Voice-controlled smart plug set", "Tech", 20, 40, "Tech,Room setup", "18+"],
+  ["Easy photo frame that family can send pictures to", "Tech", 50, 75, "Tech,Room setup", "18+"],
+  ["Simple clip-on step counter", "Sports", 15, 30, "Sports", "18+"],
+  ["Comfortable walking socks set", "Style", 15, 30, "Sports,Style", "13+"],
+  ["Light hand weights for walking", "Sports", 15, 35, "Sports", "18+"],
+  ["Warm touchscreen gloves", "Style", 15, 30, "Style,Tech", "13+"],
+  ["Window bird feeder", "Outdoors", 20, 40, "Outdoors,Pets", "13+"],
+  ["Monthly flower delivery", "Experiences", 40, 75, "Room setup,Self-care", "18+"],
+  ["Hot cocoa and tea sampler", "Food", 15, 35, "Coffee and tea", "13+"]
 ];
 const SEED_AGES = { "13+": ["teen", "young", "adult", "mid", "older"], "18+": ["young", "adult", "mid", "older"] };
 const SEEDS = SEED_ROWS.map(([t, c, lo, hi, ints, ages]) => ({ k: ideaKey(t), t, c, lo, hi, shown: 0, kept: 0, top: 0, cut: 0, ints: [],
@@ -1371,6 +1393,7 @@ function rankPool(data, q, n) {
     if (qb) { if (a ? !a.includes(qb) : KID_AGES.includes(qb)) continue; }
     else if (a && a.length && a.every(x => KID_AGES.includes(x))) continue;
     if (q.notech && !(t && t.nt)) continue;
+    if (q.avoid && q.avoid.length && t && t.i && t.i.length && t.i.some(i => q.avoid.includes(i) && !q.ints.includes(i))) continue;
     const f = (data.f && data.f[p.k]) || {};
     const fi = t ? t.i || [] : Array.isArray(f.ints) ? f.ints : [];
     const tw = titleWords(p.t), kw = t && t.k ? titleWords(t.k) : new Set();
