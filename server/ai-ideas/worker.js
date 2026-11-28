@@ -1650,7 +1650,8 @@ function rankPool(data, q, n) {
 const TAG_AGREE = 2;
 const VOTE_TABLES = ["CREATE TABLE IF NOT EXISTS tag_voters (key TEXT NOT NULL, net TEXT NOT NULL, PRIMARY KEY (key, net))",
   "CREATE TABLE IF NOT EXISTS tag_votes (key TEXT NOT NULL, value TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (key, value))",
-  "CREATE TABLE IF NOT EXISTS tag_subs (key TEXT PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0)"];
+  "CREATE TABLE IF NOT EXISTS tag_subs (key TEXT PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0)",
+  "CREATE INDEX IF NOT EXISTS tag_voters_net ON tag_voters (net)"];
 async function agreedVotes(db) {
   const out = {};
   try {
@@ -1659,13 +1660,19 @@ async function agreedVotes(db) {
   } catch (e) {}
   return out;
 }
-async function tagWork(db, snap, max = 12) {
+async function tagWork(db, snap, max = 12, net = "") {
   await runAll(db, VOTE_TABLES.map(q => db.prepare(q)));
   if (snap) {
     // From the snapshot: shown ideas with no gift map scores or hand tags, checked against D1 by key.
     const cand = snap.pool.filter(p => !p.gap && !p.seed && !(snap.f || {})[p.k] && !TAGS[p.k]);
     for (let i = cand.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [cand[i], cand[j]] = [cand[j], cand[i]]; }
-    const pick = cand.slice(0, max + 30), keys = pick.map(p => p.k);
+    let pick = cand;
+    if (net) {
+      // The app: leave out ideas this network has already sorted, so a phone runs out of work and waits.
+      const mine = new Set(((await db.prepare("SELECT key FROM tag_voters WHERE net = ?1").bind(net).all()).results || []).map(r => r.key));
+      pick = cand.filter(p => !mine.has(p.k));
+    }
+    pick = pick.slice(0, max + 30); const keys = pick.map(p => p.k);
     const scored = await knownKeys(db, "idea_factors", keys), subs = {};
     for (let i = 0; i < keys.length; i += 50) {
       const part = keys.slice(i, i + 50);
@@ -2064,30 +2071,33 @@ async function handle(request, env, ctx) {
     };
     if (appOrigin && path === "/map") return mapRead();
 
-    /* "Help improve Wishwell" from the Android app (5.0 and up; on by default, off on the Share tab): the
-       phone sorts public idea titles into interests on its own model. /tagwork {n} hands out up to 30
-       titles ({items: [{k, t, c}]}), /tagvotes takes {votes: [{k, i: [interest names]}]}, up to 30. No beta
-       code and no device id. Each network may ask APP_TAG_WORK_DAILY times and send APP_TAG_VOTES_DAILY
-       batches a US Eastern day, all phones together APP_TAG_GLOBAL_DAILY batches, and a network's vote on
-       an idea counts once ever (tag_voters keeps a hash of the network, never the address), so the
-       TAG_AGREE votes a tag needs come from different networks. */
+    /* "Help improve Wishwell" from the Android app (5.0 and up; on by default, off on the Share tab): while
+       the app is open the phone sorts public idea titles into interests on its own model. /tagwork {n} hands
+       out up to APP_TAG_MAX titles ({items: [{k, t, c}], wait}), leaving out ideas this network already
+       sorted; /tagvotes takes {votes: [{k, i: [interest names]}]}, up to APP_TAG_MAX. No beta code and no
+       device id, and no daily cap per phone: each network may make so many calls a minute (the TAGAPP
+       limiter in wrangler.toml), and all sorting stops for the day once the day's D1 writes pass APP_TAG_WRITES_SHARE
+       or its requests pass APP_TAG_REQS_SHARE, leaving the rest of the daily stops for the app itself.
+       "wait" is how many seconds the phone should wait before asking again. A network's vote on an idea
+       counts once ever (tag_voters keeps a hash of the network, never the address), so the TAG_AGREE votes
+       a tag needs come from different networks. */
     if (appOrigin && (path === "/tagwork" || path === "/tagvotes")) {
-      if (!env.DB || String(env.APP_TAGGING || "on") === "off") return path === "/tagwork" ? reply({ items: [] }, 200) : new Response(null, { status: 204, headers: cors });
-      if (env.HITS && typeof env.HITS.limit === "function") {
-        try { const { success } = await env.HITS.limit({ key: "tagapp:" + network(ip) }); if (!success) return reply({ error: "rate_limited" }, 429); } catch (e) {}
+      const none = (wait, status = 200) => path === "/tagwork" ? reply({ items: [], wait }, status) : reply({ error: "busy", wait }, 429);
+      if (!env.DB || String(env.APP_TAGGING || "on") === "off") return path === "/tagwork" ? reply({ items: [], wait: 86400 }, 200) : new Response(null, { status: 204, headers: cors });
+      const rl = env.TAGAPP || env.HITS;
+      if (rl && typeof rl.limit === "function") {
+        try { const { success } = await rl.limit({ key: "tagapp:" + network(ip) }); if (!success) return none(60, 429); } catch (e) {}
       }
-      const day = statsDay(env), net = (await sha("wishwell-net:" + network(ip))).slice(0, 20), most = num(env.APP_TAG_MAX, 30);
+      if (!await readsOk(env) || overStop(env) || used("writes") >= num(env.APP_TAG_WRITES_SHARE, 200000) || used("reqs") >= num(env.APP_TAG_REQS_SHARE, 75000)) return none(3600);
+      const net = (await sha("wishwell-net:" + network(ip))).slice(0, 20), most = num(env.APP_TAG_MAX, 30);
       if (path === "/tagwork") {
-        if (!await readsOk(env)) return reply({ items: [] }, 200);
-        if (!await reserve(env.DB, [["tagw:" + day + ":" + net, num(env.APP_TAG_WORK_DAILY, 4), 172800]])) return reply({ items: [] }, 200);
         const snap = await poolSnap(env, later).catch(() => null);
         const n = Math.max(1, Math.min(most, Math.floor(Number(raw && raw.n)) || most));
-        return reply({ items: snap ? await tagWork(env.DB, snap, n) : [] }, 200);
+        const items = snap ? await tagWork(env.DB, snap, n, net) : [];
+        return reply({ items, wait: items.length ? 0 : num(env.APP_TAG_IDLE_WAIT, 21600) }, 200);
       }
       const votes = (Array.isArray(raw && raw.votes) ? raw.votes : []).slice(0, most);
       if (!votes.length) return new Response(null, { status: 204, headers: cors });
-      if (!await reserve(env.DB, [["tagv:" + day + ":" + net, num(env.APP_TAG_VOTES_DAILY, 2), 172800], ["tagvall:" + day, num(env.APP_TAG_GLOBAL_DAILY, 5000), 172800]]))
-        return reply({ error: "limit" }, 429);
       await runAll(env.DB, VOTE_TABLES.map(q => env.DB.prepare(q)));
       // Only ideas this network hasn't voted on before.
       const fresh = [];

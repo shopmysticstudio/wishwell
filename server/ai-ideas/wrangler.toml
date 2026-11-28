@@ -88,13 +88,15 @@ REQUESTS_STOP = "150000"
 # "AI is busy" answer and starter ideas). Keep it under 10000 to never pay for AI.
 AI_DAILY_STOP = "9000"
 # "Help improve Wishwell" from the Android app (no beta code or device id). "off" closes it. Up to APP_TAG_MAX
-# ideas a call; per network per US Eastern day, APP_TAG_WORK_DAILY asks and APP_TAG_VOTES_DAILY vote batches;
-# APP_TAG_GLOBAL_DAILY batches from all phones together.
+# ideas a call and no daily cap per phone (the TAGAPP limiter below caps calls a minute per network). All
+# sorting stops for the day once the day's D1 writes pass APP_TAG_WRITES_SHARE or its requests pass
+# APP_TAG_REQS_SHARE, so the rest of the daily stops stay for the app. A phone with nothing left to sort
+# is told to wait APP_TAG_IDLE_WAIT seconds.
 APP_TAGGING = "on"
 APP_TAG_MAX = "30"
-APP_TAG_WORK_DAILY = "4"
-APP_TAG_VOTES_DAILY = "2"
-APP_TAG_GLOBAL_DAILY = "5000"
+APP_TAG_WRITES_SHARE = "200000"
+APP_TAG_REQS_SHARE = "75000"
+APP_TAG_IDLE_WAIT = "21600"
 # Leftover-AI gap filling (see [triggers]): "off" turns it off. Neurons kept back for live rounds, about
 # what one word costs, most words a night, and how many phones must report a word first.
 GAP_FILL = "on"
@@ -134,6 +136,13 @@ namespace_id = "1102"
 simple = { limit = 30, period = 60 }
 
 # Shared discount codes (/codes): requests from one device a minute.
+# Idea sorting from the Android app (/tagwork and /tagvotes): calls from one network a minute. A phone
+# sorting 5 ideas a second makes about 20; this leaves room for a few phones on one Wi-Fi.
+[[ratelimits]]
+name = "TAGAPP"
+namespace_id = "1104"
+simple = { limit = 80, period = 60 }
+
 [[ratelimits]]
 name = "CODES"
 namespace_id = "1103"

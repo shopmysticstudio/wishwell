@@ -90,34 +90,44 @@ aiCalls = 0; await worker.scheduled({}, { ...env, REQUESTS_STOP: "10" }, { waitU
 assert.equal(aiCalls, 0);
 T.USE.total.reqs = 0;
 
-// "Help improve Wishwell" from the Android app: no beta code or device id, capped per network per day.
+// "Help improve Wishwell" from the Android app: no beta code or device id, no daily cap per phone.
 for (let i = 0; i < 40; i++) { const sfx = i ? " " + i : ""; sql.exec(`INSERT OR IGNORE INTO ideas (key, title, category, lo_sum, hi_sum, shown, kept, top, cut, first_day, last_day) VALUES ('zz test lamp${sfx}', 'Zz test lamp${sfx}', 'Room', 20, 40, 3, 1, 0, 0, '${day}', '${day}')`); }
 Object.assign(T.SNAP, { d: null, at: 0, built: 0, down: 0 });
 const app = async (path, body, ip = "8.8.8.8", e = env) => { const r = await worker.fetch(new Request("https://w.example" + path, { method: "POST", body: JSON.stringify(body), headers: { Origin: "https://localhost", "content-type": "application/json", "CF-Connecting-IP": ip } }), e, { waitUntil() {} }); return [r.status, r.status === 204 ? null : await r.json().catch(() => null), r]; };
 let [as, ab, ar] = await app("/tagwork", {});
 assert.equal(as, 200); assert.ok(ab.items.length && ab.items.every(i => i.k && i.t && i.c), JSON.stringify(ab)); assert.equal(ar.headers.get("Access-Control-Allow-Origin"), "https://localhost");
-assert.ok(ab.items.length <= 30);
+assert.ok(ab.items.length <= 30); assert.equal(ab.wait, 0);
 [as, ab] = await app("/tagwork", { n: 500 }); assert.ok(ab.items.length > 12 && ab.items.length <= 30, "up to 30 a call " + ab.items.length);
 [as, ab] = await app("/tagwork", { n: 5 }); assert.ok(ab.items.length <= 5);
-await app("/tagwork", {});
-[as, ab] = await app("/tagwork", {}); assert.deepEqual(ab.items, [], "past 4 a day the network gets nothing");
+for (let i = 0; i < 10; i++) { [as, ab] = await app("/tagwork", { n: 5 }); assert.equal(as, 200); } assert.ok(ab.items.length, "no daily cap per network");
 const pre = await worker.fetch(new Request("https://w.example/tagvotes", { method: "OPTIONS", headers: { Origin: "https://localhost" } }), env, { waitUntil() {} });
 assert.equal(pre.status, 204);
-const thirty = Array.from({ length: 35 }, (_, i) => ({ k: ("zz test lamp " + (i + 1)).trim(), i: ["Space and science"] }));
+const thirty = Array.from({ length: 35 }, (_, i) => ({ k: "zz test lamp " + (i + 1), i: ["Space and science"] }));
 [as] = await app("/tagvotes", { votes: [{ k: "zz test lamp", i: ["Space and science", "Not an interest"] }, ...thirty] }); assert.equal(as, 204);
 assert.equal(sql.prepare("SELECT n FROM tag_votes WHERE key = 'zz test lamp' AND value = 'Space and science'").get().n, 1);
 assert.equal(sql.prepare("SELECT COUNT(*) n FROM tag_votes WHERE value = 'Not an interest'").get().n, 0);
 assert.equal(sql.prepare("SELECT COUNT(*) n FROM tag_subs WHERE key LIKE 'zz test lamp%'").get().n, 30, "up to 30 votes a batch");
-// The same network voting again on an idea doesn't count twice.
-[as] = await app("/tagvotes", { votes: [{ k: "zz test lamp", i: ["Space and science"] }] }); assert.equal(as, 204);
+// The same network voting again on an idea doesn't count twice, and isn't handed it again.
+for (let i = 0; i < 3; i++) { [as] = await app("/tagvotes", { votes: [{ k: "zz test lamp", i: ["Space and science"] }] }); assert.equal(as, 204); }
 assert.equal(sql.prepare("SELECT n FROM tag_votes WHERE key = 'zz test lamp' AND value = 'Space and science'").get().n, 1);
 assert.deepEqual(await T.agreedVotes(env.DB), {}, "one network can't make a tag count");
-[as] = await app("/tagvotes", { votes: [{ k: "zz test lamp", i: ["Space and science"] }] }); assert.equal(as, 429, "a network sends 2 batches a day");
+const done = new Set(sql.prepare("SELECT key FROM tag_voters").all().map(r => r.key));
+[as, ab] = await app("/tagwork", { n: 30 }); assert.ok(!ab.items.some(i => done.has(i.k)), "a network isn't handed ideas it sorted");
+await app("/tagvotes", { votes: ab.items.map(i => ({ k: i.k, i: ["Space and science"] })) });
+for (let i = 0; i < 20; i++) { [as, ab] = await app("/tagwork", { n: 30 }); if (!ab.items.length) break; await app("/tagvotes", { votes: ab.items.map(i => ({ k: i.k, i: ["Space and science"] })) }); }
+assert.deepEqual(ab.items, [], "a network runs out of work"); assert.ok(ab.wait >= 3600, "and is told to wait " + ab.wait);
 // A second network agreeing makes it count.
 [as] = await app("/tagvotes", { votes: [{ k: "zz test lamp", i: ["Space and science"] }] }, "9.9.9.1"); assert.equal(as, 204);
 assert.deepEqual((await T.agreedVotes(env.DB))["zz test lamp"], ["Space and science"]);
-// All phones together stop at the global cap.
-[as] = await app("/tagvotes", { votes: [{ k: "zz test lamp 2", i: ["Space and science"] }] }, "6.6.6.1", { ...env, APP_TAG_GLOBAL_DAILY: "3" }); assert.equal(as, 429, "global cap");
+// Sorting stops for the day once it would eat into the app's share of the daily stops.
+T.USE.total.writes = 250000;
+[as, ab] = await app("/tagwork", {}, "6.6.6.1"); assert.deepEqual(ab.items, []); assert.equal(ab.wait, 3600);
+[as, ab] = await app("/tagvotes", { votes: [{ k: "zz test lamp 2", i: ["Space and science"] }] }, "6.6.6.1"); assert.equal(as, 429);
+T.USE.total.writes = 0; T.USE.total.reqs = 80000;
+[as, ab] = await app("/tagwork", {}, "6.6.6.1"); assert.deepEqual(ab.items, []);
+T.USE.total.reqs = 0;
+// The per-minute limiter.
+[as, ab] = await app("/tagwork", {}, "6.6.6.1", { ...env, TAGAPP: { async limit() { return { success: false }; } } }); assert.equal(as, 429); assert.equal(ab.wait, 60);
 // Other beta-only routes stay closed to the app.
 [as] = await app("/findings", { gaps: ["x"] }); assert.equal(as, 403);
 [as] = await app("/pool", {}); assert.equal(as, 403);
