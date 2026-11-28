@@ -142,7 +142,14 @@ def _get(url, timeout=10):
 
 
 class ServerError(Exception):
-    pass
+    def __init__(self, msg, status=0, code=""):
+        super().__init__(msg)
+        self.status, self.code = status, code
+
+    @property
+    def busy(self):
+        """The server asks for a break: busy, rate limited, or a server error."""
+        return self.code == "busy" or self.status == 429 or self.status >= 500
 
 
 class Server:
@@ -156,7 +163,7 @@ class Server:
         if status == 404 and path == "/node/hello":
             raise ServerError("The server didn't accept this key. Check that NODE_TOKEN in Cloudflare matches the key in Settings.")
         if status != 200:
-            raise ServerError("Server answered %s: %s" % (status, data.get("error", "unknown")))
+            raise ServerError("Server answered %s: %s" % (status, data.get("error", "unknown")), status, data.get("error", ""))
         return data
 
     def hello(self):
@@ -395,7 +402,11 @@ class Worker:
                 r = self.s.factors(self.model, got)
                 self.stats["scored"] += r.get("saved", 0)
                 self.log("Scored %d ideas (%s tokens/s)." % (r.get("saved", 0), self.stats["tps"]))
-            except (OllamaError, ServerError, OSError, ValueError) as e:
+            except ServerError as e:
+                if e.busy:
+                    raise
+                self.log("Scoring chunk skipped: %s" % e)
+            except (OllamaError, OSError, ValueError) as e:
                 self.log("Scoring chunk skipped: %s" % e)
             done += 1
             self.progress(done, total)
@@ -415,22 +426,38 @@ class Worker:
                 if r.get("over_limit"):
                     self.log("Today's new idea limit is reached.")
                     return False
-            except (OllamaError, ServerError, OSError, ValueError) as e:
+            except ServerError as e:
+                if e.busy:
+                    raise
+                self.log("Skipped \"%s\": %s" % (term, e))
+            except (OllamaError, OSError, ValueError) as e:
                 self.log("Skipped \"%s\": %s" % (term, e))
             done += 1
             self.progress(done, total)
         # Nothing saved this pass (all repeats or errors): rest before trying again.
         return self.stats["scored"] + self.stats["ideas"] > saved0
 
-    def run(self, rest=60):
+    # Seconds between passes when there was work (BUSY_REST), when there wasn't (IDLE_REST), and after the
+    # server asked for a break (busy, 429 or 5xx). Each pass reads the pool once on the server, so passes
+    # are spaced out even when there's plenty to do.
+    BUSY_REST, IDLE_REST, BACKOFF = 60, 30 * 60, 20 * 60
+
+    def run(self):
         while not self.stop():
-            busy = False
+            wait = self.IDLE_REST
             try:
-                busy = self.run_once()
-            except (ServerError, OSError, ValueError) as e:
+                if self.run_once():
+                    wait = self.BUSY_REST
+            except ServerError as e:
+                if e.busy:
+                    self.log("The server asked for a break (%s). Waiting %d minutes." % (e.code or e.status, self.BACKOFF // 60))
+                    wait = self.BACKOFF
+                else:
+                    self.log("Server problem: %s" % e)
+            except (OSError, ValueError) as e:
                 self.log("Couldn't reach the server: %s" % e)
-            wait = 5 if busy else rest * 10
-            for _ in range(wait):
+                wait = self.BACKOFF
+            for _ in range(int(wait)):
                 if self.stop():
                     return
-                time.sleep(0.1 if busy else 1)
+                time.sleep(1)
