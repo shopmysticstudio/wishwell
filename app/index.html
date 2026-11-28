@@ -1738,9 +1738,27 @@ const CROWD_CAT={Science:1.2,Making:0.8,Tech:0.5,Outdoors:0.3,Books:0.3,Room:0.1
    phone. Its ideas join the starter ideas, and it is where ideas for young kids come from, using the AI's
    age tags (kids under 13, teens, adults). Read on the phone; nothing is sent. */
 var POOLB=[];
+/* Once a day, ask the AI service whether the idea list changed. Only the list's version is sent, so an
+   unchanged list costs one tiny answer; a new list is kept on the phone for the rounds and the map. */
+const PKEY="wishwell-map-pool-v1",PDAY=864e5,goodP=d=>!!(d&&Array.isArray(d.pool)&&d.pool.length&&d.f&&typeof d.f==="object");
+let poolChecked=false;
+async function refreshPool(){
+  if(poolChecked||!AI_BASE||document.hidden)return;poolChecked=true;
+  let c=null;try{c=JSON.parse(localStorage.getItem(PKEY)||"null")}catch(e){}
+  if(c&&c.at&&Date.now()-c.at<PDAY&&c.at<=Date.now())return;
+  let base=c&&goodP(c.d)?{v:c.v||"",d:c.d}:null;
+  if(!base){try{const r=await fetch("map/pool.json",{cache:"no-cache"});if(r.ok){const d=await r.json();if(goodP(d))base={v:d.v||"",d:{pool:d.pool,f:d.f}}}}catch(e){}}
+  const keep=(d,v)=>{try{localStorage.setItem(PKEY,JSON.stringify({at:Date.now(),v:v||"",d}))}catch(e){}};
+  try{const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),8000);
+    const r=await fetch(AI_BASE+"/map",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(base&&base.v?{v:base.v}:{}),signal:ac.signal});clearTimeout(tm);
+    if(!r.ok)return;const d=await r.json();
+    if(d&&d.same&&base)keep(base.d,base.v);
+    else if(goodP(d)){keep({pool:d.pool,f:d.f},d.v);POOLB=[]}
+  }catch(e){}
+}
 async function loadPoolRows(){
   if(POOLB.length)return;let d=null;
-  try{const c=JSON.parse(localStorage.getItem("wishwell-map-pool-v1")||"null");if(c&&c.d&&Array.isArray(c.d.pool))d=c.d}catch(e){}
+  try{const c=JSON.parse(localStorage.getItem(PKEY)||"null");if(c&&c.d&&Array.isArray(c.d.pool))d=c.d}catch(e){}
   if(!d){try{const r=await fetch("map/pool.json",{cache:"no-cache"});if(r.ok)d=await r.json()}catch(e){}}
   if(!d||!Array.isArray(d.pool))return;
   const seen=new Set(BANK.map(b=>b[0].toLowerCase())),f=d.f||{};
@@ -2228,7 +2246,7 @@ if(NATIVE){
     if(d){const id=d.dataset.del;if(d.dataset.sure!=="1"){d.dataset.sure="1";d.textContent="Delete for good?";return}try{await nat("deleteList",{id});await cancelBday(id)}catch(err){}renderSaved()}});
   // Wiped web storage: bring the list back from the phone's copy.
   if(!HAD_LIST)nat("getList",{id:"current"}).then(g=>{if(g&&g.data){try{S=fromSaved(JSON.parse(g.data));renderQuiz();show(S.view||"start");paintBday()}catch(e){}}}).catch(()=>{});
-  setTimeout(async()=>{await loadPoolRows();nat("warm",{texts:BANK.concat(POOLB).map(embText)}).catch(()=>{})},2500);
+  setTimeout(async()=>{await refreshPool();await loadPoolRows();nat("warm",{texts:BANK.concat(POOLB).map(embText)}).catch(()=>{})},2500);
   renderSaved();
 }
 /* Birthday reminders: a yearly notification at 10 AM, 14 and 3 days before. Ids come from the list's id. */

@@ -491,6 +491,10 @@ const goodPool = d => !!(d && Array.isArray(d.pool) && d.pool.length && d.f && t
 async function poolData() {
   let c = null;
   try { c = JSON.parse(localStorage.getItem(PKEY) || "null"); } catch (e) {}
+  if (!(c && goodPool(c.d))) {
+    /* No saved copy yet: start from the list that ships inside the app, so the check sends its version. */
+    try { const r = await fetch("pool.json", { cache: "no-cache" }); if (r.ok) { const d = await r.json(); if (goodPool(d)) c = { at: 0, v: d.v || "", d: { pool: d.pool, f: d.f } }; } } catch (e) {}
+  }
   const have = c && goodPool(c.d);
   if (have && Date.now() - c.at < DAY && c.at <= Date.now()) return c.d;
   const keep = (d, v) => { try { localStorage.setItem(PKEY, JSON.stringify({ at: Date.now(), v: v || "", d })); } catch (e) {} };
