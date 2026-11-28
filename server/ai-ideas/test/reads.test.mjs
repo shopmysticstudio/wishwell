@@ -51,6 +51,7 @@ assert.equal(poolReads, 1, "one pool read for all of them");
 [s, b] = await call("/pool", { have: v }); assert.deepEqual(b, { same: true, v });
 [s, b] = await call("/pool", { have: "old" }); assert.ok(b.pool.length && b.v === v);
 [s, b] = await call("/map", { have: v }, "", "https://localhost"); assert.deepEqual(b, { same: true, v });
+[s, b] = await call("/map", { v }, "", "https://localhost"); assert.deepEqual(b, { same: true, v }, "the Android app sends its version as v");
 // GET /list: the same list for the pages to ship, with the version as its ETag, from the snapshot only.
 const list = async (q, hd) => worker.fetch(new Request("https://w.example/list" + (q || ""), { method: "GET", headers: hd || {} }), env, { waitUntil() {} });
 let lr = await list(); assert.equal(lr.status, 200); assert.equal(lr.headers.get("ETag"), '"' + v + '"'); assert.equal(lr.headers.get("Access-Control-Allow-Origin"), "*");

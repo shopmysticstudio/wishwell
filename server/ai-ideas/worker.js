@@ -1202,7 +1202,7 @@ const snapOn = env => num(env.POOL_SNAP_HOURS, 0) > 0;
 // The snapshot's version (a hash of what phones get), for phones that keep the list: they send it back
 // as "have" and get {same: true} when nothing changed. Empty when the pool is read live (never "same").
 const snapV = (env, snap) => snapOn(env) && snap && snap === SNAP.d ? SNAP.v : "";
-const sameV = (raw, v) => !!v && String(raw && raw.have || "") === v;
+const sameV = (raw, v) => !!v && String(raw && (raw.have || raw.v) || "") === v;
 // Returns the snapshot, or null when there is none and D1 can't be read (callers fall back to the
 // built-in starter ideas).
 async function poolSnap(env, later, now = Date.now()) {
