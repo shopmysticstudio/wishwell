@@ -709,8 +709,14 @@ async function logAiUse(env, job, model, out, failed, err) {
    output, at the model's rate; an unknown model at the 70B rate) in ai_use aiguard:<day>, and refuses
    the call, like Cloudflare's own "4006" out-of-allocation error, once the day would pass AI_DAILY_STOP
    (9,000 unless set). A failed call keeps its share. A day's first guard starts from the calls already
-   made that day, priced the same way. */
-const AI_DAILY_STOP = 9000;
+   made that day, priced the same way.
+   Past the daily stop, a live round or photo (never the nightly jobs or gift map scoring) may use paid
+   neurons from the UTC month's pot, ai_use aipaid:<YYYY-MM>, until it would pass AI_PAID_MONTHLY
+   (90,000 unless set: $0.99 at $0.011 per 1,000). Every guessed neuron past the daily stop counts as
+   paid, though Cloudflare only bills past 10,000, so the real bill stays under the pot. "0" turns
+   paid AI off. A month's pot starts from the guessed overflow of that month's days. */
+const AI_DAILY_STOP = 9000, AI_PAID_MONTHLY = 90000;
+const PAID_JOBS = ["ideas", "photo"];
 function aiGuess(model, input) {
   const r = NEURON_RATES.find(x => x[0].test(String(model))) || [null, 26668, 204805];
   let chars = 0, imgs = 0;
@@ -733,13 +739,29 @@ async function aiGuardSeed(db, day, exp) {
   await db.prepare("INSERT OR IGNORE INTO ai_use (k, n, exp) VALUES (?1, ?2, ?3)").bind("aiguard:" + day, n, exp).run();
   Object.assign(AIG, { day, seeded: true });
 }
-// Sets aside guess neurons for today. Returns false (refuse the call) past the stop or when D1 can't say.
-async function aiReserve(env, guess) {
+const AIP = { month: "", seeded: false };
+async function aiPaidSeed(db, month, stop, exp) {
+  if (AIP.month === month && AIP.seeded) return;
+  if (!await db.prepare("SELECT n FROM ai_use WHERE k = ?1").bind("aipaid:" + month).first()) {
+    const r = await db.prepare("SELECT SUM(CASE WHEN n > ?3 THEN n - ?3 ELSE 0 END) AS n FROM ai_use WHERE k >= ?1 AND k < ?2")
+      .bind("aiguard:" + month + "-", "aiguard:" + month + ".", stop).first();
+    await db.prepare("INSERT OR IGNORE INTO ai_use (k, n, exp) VALUES (?1, ?2, ?3)").bind("aipaid:" + month, Math.round(Number(r && r.n) || 0), exp).run();
+  }
+  Object.assign(AIP, { month, seeded: true });
+}
+// The UTC month's paid neurons so far (the guessed count), for the stats.
+async function aiPaidUsed(env) {
+  const row = env.DB ? await env.DB.prepare("SELECT n FROM ai_use WHERE k = ?1").bind("aipaid:" + today().slice(0, 7)).first().catch(() => null) : null;
+  return row ? Number(row.n) || 0 : 0;
+}
+// Sets aside guess neurons: "free" from today's free part, "paid" from the month's paid pot (only when paid
+// is true), or false (refuse the call) past both stops or when D1 can't say.
+async function aiReserve(env, guess, paid = false) {
   const db = env.DB;
   // Only a setup with no database at all (the tests) can turn the guard off.
   if (!db) return String(env.AI_GUARD || "") === "off";
   const day = today(), exp = Math.floor(Date.now() / 1000) + 40 * 86400, cap = num(env.AI_DAILY_STOP, AI_DAILY_STOP);
-  if (guess > cap) return false;
+  if (guess > cap && !paid) return false;
   try {
     await ensureUseTable(db.__db || db);
     const take = () => db.prepare("UPDATE ai_use SET n = n + ?2 WHERE k = ?1 AND n + ?2 <= ?3 RETURNING n").bind("aiguard:" + day, guess, cap).first();
@@ -747,7 +769,15 @@ async function aiReserve(env, guess) {
     let row = await take();
     // No row at all (gone since this isolate seeded it): seed again and try once more.
     if (!row && !await db.prepare("SELECT n FROM ai_use WHERE k = ?1").bind("aiguard:" + day).first()) { AIG.seeded = false; await aiGuardSeed(db, day, exp); row = await take(); }
-    return !!row;
+    if (row) return "free";
+    const pot = num(env.AI_PAID_MONTHLY, AI_PAID_MONTHLY);
+    if (!paid || pot <= 0 || guess > pot) return false;
+    const month = day.slice(0, 7), pexp = Math.floor(Date.now() / 1000) + 70 * 86400;
+    await aiPaidSeed(db, month, cap, pexp);
+    const takePaid = () => db.prepare("UPDATE ai_use SET n = n + ?2 WHERE k = ?1 AND n + ?2 <= ?3 RETURNING n").bind("aipaid:" + month, guess, pot).first();
+    let prow = await takePaid();
+    if (!prow && !await db.prepare("SELECT n FROM ai_use WHERE k = ?1").bind("aipaid:" + month).first()) { AIP.seeded = false; await aiPaidSeed(db, month, cap, pexp); prow = await takePaid(); }
+    return prow ? "paid" : false;
   } catch (e) { return false; }
 }
 // Today's guarded total, or 0 when there is none yet.
@@ -757,13 +787,14 @@ async function aiGuardUsed(env) {
 }
 async function aiRun(env, job, model, input) {
   const guess = aiGuess(model, input);
-  if (!await aiReserve(env, guess)) throw new Error("4006: Wishwell daily AI stop reached (free allocation kept)");
+  const pot = await aiReserve(env, guess, PAID_JOBS.includes(job));
+  if (!pot) throw new Error("4006: Wishwell AI stop reached (free allocation and the month's paid AI kept)");
   let out;
   try { out = await env.AI.run(model, input); }
   catch (e) { await logAiUse(env, job, model, null, true, e); throw e; }
   const got = await logAiUse(env, job, model, out, false);
   // A reply that reports more than the guess adds the difference.
-  if (got > guess) await env.DB.prepare("UPDATE ai_use SET n = n + ?2 WHERE k = ?1").bind("aiguard:" + today(), got - guess).run().catch(() => {});
+  if (got > guess && env.DB) await env.DB.prepare("UPDATE ai_use SET n = n + ?2 WHERE k = ?1").bind(pot === "paid" ? "aipaid:" + today().slice(0, 7) : "aiguard:" + today(), got - guess).run().catch(() => {});
   return out;
 }
 
@@ -1852,7 +1883,7 @@ async function nodeHandle(request, env, path) {
 /* ---------- handler ---------- */
 export default {
   // For tests only; not used by Cloudflare.
-  _test: { listHash, SNAP, RD, USE, STOPS, overStop, aiGuess, aiReserve, AIG, readsToday, poolSnap, nodeTerm, NODE_BAD, rankPool, withSeeds, thinTerms, tagOf, voteStatements, tagWork, agreedVotes, poolList, findingStatements, gapFill, mapFill, aiLeft, gapTerm, cleanDeck, wildCount, catCap, properNames, mapItems, mapMessages, parseFactors, mapList, MAP_TABLE, cleanLog, logStatements, crowdCategories, closeness, cleanCode, listCodes, cleanHit, crowdHints, genericKind, readPayload, buildMessages, parseIdeas, poolRecord, poolStatements, signalStatements, ideaKey, network, reserve, windows, parsePhoto, photoMessages },
+  _test: { aiPaidUsed, AIP, listHash, SNAP, RD, USE, STOPS, overStop, aiGuess, aiReserve, AIG, readsToday, poolSnap, nodeTerm, NODE_BAD, rankPool, withSeeds, thinTerms, tagOf, voteStatements, tagWork, agreedVotes, poolList, findingStatements, gapFill, mapFill, aiLeft, gapTerm, cleanDeck, wildCount, catCap, properNames, mapItems, mapMessages, parseFactors, mapList, MAP_TABLE, cleanLog, logStatements, crowdCategories, closeness, cleanCode, listCodes, cleanHit, crowdHints, genericKind, readPayload, buildMessages, parseIdeas, poolRecord, poolStatements, signalStatements, ideaKey, network, reserve, windows, parsePhoto, photoMessages },
 
   async scheduled(event, env, ctx) {
     env = { ...env, DB: metered(env.DB), KV: meteredKV(env.KV, env) };

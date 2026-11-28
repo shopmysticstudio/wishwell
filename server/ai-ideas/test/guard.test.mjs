@@ -21,7 +21,7 @@ const store = new Map();
 const KV = { async get(k) { return store.get(k) ?? null }, async put(k, v) { store.set(k, v) }, async delete(k) { store.delete(k) } };
 let aiCalls = 0;
 const AI = { async run() { aiCalls++; return { response: JSON.stringify([{ title: "Cozy throw blanket " + aiCalls, category: "Room", lo: 20, hi: 40, why: "Warm nights in", search: "throw blanket" }]) }; } };
-const env = { DB, KV, AI, APP_ORIGINS: "https://localhost", BETA_ONLY: "false", BETA_CODE: "TESTCODE12", BETA_ROUNDS: "500", BACKUP_MODEL: "off", ALLOWED_ORIGINS: "https://shopmysticstudio.github.io" };
+const env = { DB, KV, AI, AI_PAID_MONTHLY: "0", APP_ORIGINS: "https://localhost", BETA_ONLY: "false", BETA_CODE: "TESTCODE12", BETA_ROUNDS: "500", BACKUP_MODEL: "off", ALLOWED_ORIGINS: "https://shopmysticstudio.github.io" };
 const call = async (path, body) => {
   const r = await worker.fetch(new Request("https://w.example" + path, { method: "POST", body: JSON.stringify(body), headers: {
     Origin: "https://shopmysticstudio.github.io", "content-type": "application/json", "CF-Connecting-IP": "1.2.3.4", "x-beta-code": "TESTCODE12", "x-device-id": "deviceGUARD000000001" } }), env, { waitUntil() {} });
@@ -39,7 +39,7 @@ assert.ok(T.aiGuess("@cf/meta/llama-4-scout-17b-16e-instruct", { messages: [{ ro
 
 // A day's first guard starts from the calls already made today, priced high.
 sql.exec(`INSERT INTO ai_use (k, n, exp) VALUES ('calls:${day}:ideas:llama-3.3-70b-instruct-fp8-fast', 20, 9999999999), ('calls:${day}:ideas:llama-3.1-8b-instruct-fp8-fast', 10, 9999999999)`);
-assert.equal(await T.aiReserve(env, 100), true);
+assert.equal(await T.aiReserve(env, 100), "free");
 assert.equal(get("aiguard:" + day), 20 * 300 + 10 * 45 + 100);
 // Rounds go on until the next one would pass 9,000, then AI answers like Cloudflare's out-of-allocation.
 let s, b, n = 0;
@@ -53,6 +53,25 @@ assert.ok(get("aiguard:" + day) <= 9000, "never past the stop: " + get("aiguard:
 assert.ok((await T.aiLeft(env)) < 0);
 // A higher stop set in the dashboard is respected; a guess bigger than the whole stop never runs.
 assert.equal(await T.aiReserve({ ...env, AI_DAILY_STOP: "50" }, 60), false);
+
+// Paid AI: past the free part, live rounds and photos use the month's paid pot, the rest don't.
+const month = day.slice(0, 7), penv = { ...env, AI_PAID_MONTHLY: "1000" };
+sql.exec(`UPDATE ai_use SET n = 10695 WHERE k = 'aiguard:${day}'`);
+T.AIP.seeded = false; sql.exec(`DELETE FROM ai_use WHERE k LIKE 'aipaid:%'`);
+assert.equal(await T.aiReserve(penv, 100, false), false, "nightly and map jobs stay free only");
+assert.equal(await T.aiReserve(penv, 100, true), false, "the pot starts from the month's guessed overflow (1,695 > 1,000)");
+assert.equal(get("aipaid:" + month), 1695);
+sql.exec(`UPDATE ai_use SET n = 0 WHERE k = 'aipaid:${month}'`);
+assert.equal(await T.aiReserve(penv, 600, true), "paid");
+assert.equal(await T.aiReserve(penv, 600, true), false, "never past the month's pot");
+assert.equal(get("aipaid:" + month), 600);
+assert.equal(await T.aiReserve({ ...penv, AI_PAID_MONTHLY: "0" }, 10, true), false, "0 turns paid AI off");
+[s, b] = await worker.fetch(new Request("https://w.example/", { method: "POST", body: JSON.stringify({ n: 5, ints: ["Reading"], age: "adult" }), headers: { Origin: "https://shopmysticstudio.github.io", "content-type": "application/json", "CF-Connecting-IP": "1.2.3.4", "x-beta-code": "TESTCODE12", "x-device-id": "deviceGUARD000000001" } }), { ...env, AI_PAID_MONTHLY: "90000" }, { waitUntil() {} }).then(async r => [r.status, await r.json()]);
+assert.equal(s, 200, "a round runs on paid AI " + JSON.stringify(b).slice(0, 200)); assert.ok(get("aipaid:" + month) > 600);
+assert.equal(await T.aiPaidUsed(env), get("aipaid:" + month));
+assert.equal(get("aiguard:" + day), 10695, "paid AI doesn't touch the free count");
+assert.ok((await T.aiLeft(env)) < 0, "nightly jobs still see no free room");
+sql.exec(`UPDATE ai_use SET n = 9000 WHERE k = 'aiguard:${day}'`);
 
 // D1 writes past the daily stop: queries fail like D1's own limit, and the site still answers.
 await T.readsToday(env, true);
