@@ -684,7 +684,7 @@ const statsDay = env => new Date(Date.now() - num(env.TRIAL_DAY_START_HOUR_UTC, 
    Kept 40 days. Read them with: SELECT k, n FROM ai_use WHERE k LIKE 'use:2026-11-28:%' */
 // Neurons per million input and output tokens (Workers AI pricing, Nov 2026), for replies without a neuron count.
 const NEURON_RATES = [[/llama-3\.3-70b-instruct-fp8-fast/, 26668, 204805], [/llama-3\.1-8b-instruct-fp8-fast/, 4119, 34868], [/llama-4-scout-17b-16e-instruct/, 24545, 77273]];
-async function logAiUse(env, job, model, out, failed) {
+async function logAiUse(env, job, model, out, failed, err) {
   if (!env.DB) return;
   const day = today(), m = String(model).split("/").pop().slice(0, 40), exp = Math.floor(Date.now() / 1000) + 40 * 86400;
   const u = out && (out.usage || (out.result && out.result.usage));
@@ -696,9 +696,11 @@ async function logAiUse(env, job, model, out, failed) {
   }
   const add = [["calls", 1]];
   if (failed) add.push(["fail", 1]);
+  // Why it failed, by Cloudflare's error code (4006 is the free daily allocation used up): err:<day>:<job>:<model>:<code>.
+  if (failed) { const c = (String(err && err.message || err || "").match(/\b(\d{4})\b/) || [])[1] || (/time/i.test(String(err && err.message || err)) ? "timeout" : "other"); add.push(["err", 1, c]); }
   if (neurons > 0) add.push(["use", neurons]);
   const q = "INSERT INTO ai_use (k, n, exp) VALUES (?1, ?2, ?3) ON CONFLICT(k) DO UPDATE SET n = ai_use.n + excluded.n, exp = excluded.exp";
-  try { await runAll(env.DB, add.map(([kind, n]) => env.DB.prepare(q).bind(kind + ":" + day + ":" + job + ":" + m, n, exp))); } catch (e) {}
+  try { await runAll(env.DB, add.map(([kind, n, c]) => env.DB.prepare(q).bind(kind + ":" + day + ":" + job + ":" + m + (c ? ":" + c : ""), n, exp))); } catch (e) {}
   return neurons;
 }
 /* AI guard: Workers Paid bills Workers AI past the free 10,000 neurons a day (UTC), and the usage the
@@ -758,7 +760,7 @@ async function aiRun(env, job, model, input) {
   if (!await aiReserve(env, guess)) throw new Error("4006: Wishwell daily AI stop reached (free allocation kept)");
   let out;
   try { out = await env.AI.run(model, input); }
-  catch (e) { await logAiUse(env, job, model, null, true); throw e; }
+  catch (e) { await logAiUse(env, job, model, null, true, e); throw e; }
   const got = await logAiUse(env, job, model, out, false);
   // A reply that reports more than the guess adds the difference.
   if (got > guess) await env.DB.prepare("UPDATE ai_use SET n = n + ?2 WHERE k = ?1").bind("aiguard:" + today(), got - guess).run().catch(() => {});
@@ -1100,7 +1102,7 @@ const RD = { day: "", pend: 0, total: 0, at: 0, blocked: "" };
 /* Daily hard stops, kept well under the Workers Paid monthly amounts divided by 31 (D1 25B rows read
    and 50M rows written, KV 10M reads and 1M writes, 10M requests), so a month can't go over even at the
    stop every day. Counted per isolate and added to ai_use (reads:<day>, writes:<day>, kvr:<day>,
-   kvw:<day>, reqs:<day>) every few minutes. Past a D1 stop every query fails like D1's own limit (the
+   kvw:<day>, reqs:<day>) within a minute. Past a D1 stop every query fails like D1's own limit (the
    site gets starter ideas); past a KV or request stop the Worker answers busy until midnight UTC. */
 const STOPS = { reads: ["D1_READS_STOP", 300e6], writes: ["D1_WRITES_STOP", 800000], kvr: ["KV_READS_STOP", 150000], kvw: ["KV_WRITES_STOP", 15000], reqs: ["REQUESTS_STOP", 150000] };
 const USE = { pend: { writes: 0, kvr: 0, kvw: 0, reqs: 0 }, total: { writes: 0, kvr: 0, kvw: 0, reqs: 0 } };
@@ -1160,7 +1162,7 @@ async function readsToday(env, force) {
   }
   const db = env.DB && (env.DB.__db || env.DB);
   const big = RD.pend >= 20000 || USE.pend.writes >= 2000 || USE.pend.kvr >= 2000 || USE.pend.kvw >= 200 || USE.pend.reqs >= 2000;
-  if (db && (force || big || Date.now() - RD.at > 5 * 60e3)) {
+  if (db && (force || big || Date.now() - RD.at > num(env.METER_FLUSH_SECONDS, 60) * 1e3)) {
     const add = { reads: RD.pend, ...USE.pend };
     RD.pend = 0; for (const k in USE.pend) USE.pend[k] = 0; RD.at = Date.now();
     try {
@@ -1859,13 +1861,19 @@ export default {
     env = { ...env, DB: metered(env.DB), KV: meteredKV(env.KV, env) };
     stopEnv = env;
     USE.pend.reqs++;
+    // Counts reach ai_use at most a minute after the request, after the answer has gone (a new isolate
+    // first reads today's totals so the stops are known from its first request).
+    const flush = () => { if (ctx && ctx.waitUntil) ctx.waitUntil(readsToday(env).catch(() => {})); };
     try {
-      await readsToday(env).catch(() => {});
+      if (!RD.at || RD.day !== today()) await readsToday(env).catch(() => {});
       const k = overStop(env);
       if (k === "reqs" || k === "kvr" || k === "kvw") throw new Error("daily stop (" + k + ")");
-      return await handle(request, env, ctx);
+      const res = await handle(request, env, ctx);
+      flush();
+      return res;
     }
     catch (e) {
+      flush();
       const origin = request.headers.get("Origin") || "";
       const ok = String(env.ALLOWED_ORIGINS || "https://shopmysticstudio.github.io").split(",").concat(String(env.APP_ORIGINS || "").split(",")).map(x => x.trim()).filter(Boolean).includes(origin);
       const path = new URL(request.url).pathname.replace(/\/+$/, "") || "/";

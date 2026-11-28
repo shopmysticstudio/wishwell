@@ -21,7 +21,7 @@ const store = new Map();
 const KV = { async get(k) { return store.get(k) ?? null }, async put(k, v) { store.set(k, v) }, async delete(k) { store.delete(k) } };
 let aiCalls = 0;
 const AI = { async run() { aiCalls++; return { response: JSON.stringify([{ title: "Cozy throw blanket " + aiCalls, category: "Room", lo: 20, hi: 40, why: "Warm nights in", search: "throw blanket" }]) }; } };
-const env = { DB, KV, AI, BETA_ONLY: "false", BETA_CODE: "TESTCODE12", BETA_ROUNDS: "500", BACKUP_MODEL: "off", ALLOWED_ORIGINS: "https://shopmysticstudio.github.io" };
+const env = { DB, KV, AI, APP_ORIGINS: "https://localhost", BETA_ONLY: "false", BETA_CODE: "TESTCODE12", BETA_ROUNDS: "500", BACKUP_MODEL: "off", ALLOWED_ORIGINS: "https://shopmysticstudio.github.io" };
 const call = async (path, body) => {
   const r = await worker.fetch(new Request("https://w.example" + path, { method: "POST", body: JSON.stringify(body), headers: {
     Origin: "https://shopmysticstudio.github.io", "content-type": "application/json", "CF-Connecting-IP": "1.2.3.4", "x-beta-code": "TESTCODE12", "x-device-id": "deviceGUARD000000001" } }), env, { waitUntil() {} });
@@ -88,4 +88,21 @@ assert.ok(get("writes:" + day) > 0, "writes " + get("writes:" + day));
 T.USE.total.reqs = 1e9;
 aiCalls = 0; await worker.scheduled({}, { ...env, REQUESTS_STOP: "10" }, { waitUntil(p) { return p; } });
 assert.equal(aiCalls, 0);
+T.USE.total.reqs = 0;
+
+// Counts are written after each request (within a minute), not only every few minutes.
+await T.readsToday(env, true);
+const r0 = get("reqs:" + day); T.RD.at = Date.now() - 61e3;
+const waits = [];
+await worker.fetch(new Request("https://w.example/rank", { method: "POST", body: JSON.stringify({ n: 3, ints: ["Reading"], budget: "any", age: "adult" }), headers: { Origin: "https://shopmysticstudio.github.io", "content-type": "application/json", "CF-Connecting-IP": "9.9.9.9" } }), env, { waitUntil(p) { waits.push(p); } });
+await Promise.all(waits);
+assert.equal(get("reqs:" + day), r0 + 1, "the request reached ai_use right after it");
+
+// Failed AI calls record Cloudflare's error code.
+const failAI = { async run() { throw new Error("4006: you have used up your daily free allocation of 10,000 neurons"); } };
+T.AIG.seeded = false; sql.exec(`DELETE FROM ai_use WHERE k LIKE 'aiguard:%' OR k LIKE 'calls:%'`);
+await call("/", { n: 5, ints: ["Reading"], age: "adult" }).catch(() => {});
+const e2 = { ...env, AI: failAI };
+await worker.fetch(new Request("https://w.example/", { method: "POST", body: JSON.stringify({ n: 5, ints: ["Reading"], age: "adult" }), headers: { Origin: "https://shopmysticstudio.github.io", "content-type": "application/json", "CF-Connecting-IP": "1.2.3.4", "x-beta-code": "TESTCODE12", "x-device-id": "deviceGUARD000000001" } }), e2, { waitUntil() {} });
+assert.ok(sql.prepare("SELECT n FROM ai_use WHERE k LIKE 'err:%:4006'").get(), "error code logged");
 console.log("guard tests passed");
