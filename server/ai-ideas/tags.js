@@ -462,5 +462,21 @@ export const TAGS = {
   "wooden stacking rainbow": {"a":["toddler","preschool"],"i":["Puzzles","Art"],"k":"stacking toy","nt":1},
   "wooden train set": {"a":["toddler","preschool"],"i":["Making","Travel"],"k":"train set","nt":1},
   "word search puzzle book": {"a":["kid","teen","adult"],"i":["Puzzles","Books"],"k":"puzzle book","nt":1,"l":["reader"]},
-  "woven wall hanging": {"a":["kid","teen","adult"],"i":["Art","Room setup","Crafts"],"k":"wall hanging","nt":1}
+  "woven wall hanging": {"a":["kid","teen","adult"],"i":["Art","Room setup","Crafts"],"k":"wall hanging","nt":1},
+  "trading card binder with sleeves": {"a":["kid","teen","adult"],"i":["Gaming"],"k":"card binder","nt":1,"l":["gamer"]},
+  "trading card booster pack bundle": {"a":["kid","teen","adult"],"i":["Gaming"],"k":"booster packs","nt":1,"l":["gamer"]},
+  "mini retro handheld game": {"a":["teen","adult"],"i":["Gaming","Tech","Travel"],"k":"handheld game","l":["gamer"]},
+  "mechanical keyboard keycap set": {"a":["teen","adult"],"i":["Tech","Gaming"],"k":"keycaps","nt":1,"l":["gamer"]},
+  "compact cable organizer pouch": {"a":["teen","adult"],"i":["Tech","Travel"],"k":"cable organizer","nt":1,"l":["traveler"]},
+  "sour candy sampler box": {"a":["teen","adult"],"i":["Friends and parties"],"k":"candy box","nt":1,"l":["foodie"]},
+  "candy tasting box from around the world": {"a":["teen","adult"],"i":["Friends and parties","Travel"],"k":"snack box","nt":1,"l":["foodie"]},
+  "candy dispenser for the desk": {"a":["kid","teen","adult"],"i":["Room setup"],"k":"candy dispenser","nt":1},
+  "frog plush": {"a":["teen","adult"],"i":["Pets","Room setup"],"k":"plush","nt":1},
+  "frog desk planter": {"a":["teen","adult"],"i":["Room setup","Outdoors"],"k":"planter","nt":1},
+  "frog phone stand": {"a":["teen","adult"],"i":["Tech","Room setup"],"k":"phone stand","nt":1},
+  "funny frog socks": {"a":["teen","adult"],"i":["Style"],"k":"socks","nt":1},
+  "spooky christmas ornament set": {"a":["teen","adult"],"i":["Movies and shows","Room setup"],"k":"ornament","nt":1},
+  "gothic holiday coffee mug": {"a":["teen","adult"],"i":["Coffee and tea","Movies and shows"],"k":"mug","nt":1,"l":["coffee lover"]},
+  "spooky holiday movie night kit": {"a":["teen","adult"],"i":["Movies and shows","Friends and parties"],"k":"movie night kit","nt":1},
+  "pocket keychain multi tool": {"a":["adult"],"i":["Tech","Travel","Making"],"k":"multi tool","nt":1,"l":["maker"]}
 };

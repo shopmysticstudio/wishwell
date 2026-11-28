@@ -1170,7 +1170,7 @@ async function thinTerms(db, max) {
 // tags that the gift map agrees with, words shared with what they kept or told us, and what others kept.
 /* ---------- starter ideas (written by hand, not from anyone's rounds) ----------
    Broad gift ideas for ages and interests the saved pool barely covered: babies, toddlers, preschoolers,
-   kids, new parents, cooks, music and theater fans, readers, grad students and travelers. They carry no
+   kids, new parents, cooks, music and theater fans, readers, grad students, travelers, collectors, candy lovers and frog fans. They carry no
    counts, so they never pass as ideas people kept; /rank marks them "seed". Prices are typical US ranges.
    Each row: title, category, lo, hi, interests, ages ("13+" means teen and up, "18+" adults). */
 const KID_AGES = ["baby", "toddler", "preschool", "kid"];
@@ -1303,7 +1303,24 @@ const SEED_ROWS = [
   ["Compact travel umbrella", "Other", 20, 40, "Travel", "13+"],
   ["Weekender bag", "Style", 50, 150, "Travel,Style", "18+"],
   ["Memory foam travel pillow", "Other", 20, 45, "Travel,Self-care", "13+"],
-  ["Show tickets on their next trip", "Experiences", 80, 250, "Travel,Movies and shows", "13+"]
+  ["Show tickets on their next trip", "Experiences", 80, 250, "Travel,Movies and shows", "13+"],
+  // Collectors, candy lovers, frog fans, spooky-holiday fans, and small gifts that pack easily
+  ["Trading card binder with sleeves", "Gaming", 15, 35, "Gaming,Puzzles", "13+"],
+  ["Trading card booster pack bundle", "Gaming", 15, 45, "Gaming", "13+"],
+  ["Mini retro handheld game", "Gaming", 25, 50, "Gaming,Tech,Travel", "13+"],
+  ["Mechanical keyboard keycap set", "Tech", 20, 45, "Tech,Gaming", "13+"],
+  ["Compact cable organizer pouch", "Tech", 12, 30, "Tech,Travel", "13+"],
+  ["Sour candy sampler box", "Food", 15, 35, "Friends and parties", "13+"],
+  ["Candy tasting box from around the world", "Food", 20, 45, "Friends and parties,Travel", "13+"],
+  ["Candy dispenser for the desk", "Room", 15, 35, "Room setup", "13+"],
+  ["Frog plush", "Other", 12, 30, "Pets,Room setup", "13+"],
+  ["Frog desk planter", "Room", 15, 35, "Room setup", "13+"],
+  ["Frog phone stand", "Tech", 10, 25, "Tech,Room setup", "13+"],
+  ["Funny frog socks", "Style", 8, 20, "Style", "13+"],
+  ["Spooky Christmas ornament set", "Room", 15, 35, "Movies and shows,Room setup", "13+"],
+  ["Gothic holiday coffee mug", "Food", 12, 25, "Coffee and tea,Movies and shows", "13+"],
+  ["Spooky holiday movie night kit", "Food", 20, 45, "Movies and shows,Friends and parties", "13+"],
+  ["Pocket keychain multi-tool", "Other", 15, 35, "Tech,Travel", "18+"]
 ];
 const SEED_AGES = { "13+": ["teen", "young", "adult", "mid", "older"], "18+": ["young", "adult", "mid", "older"] };
 const SEEDS = SEED_ROWS.map(([t, c, lo, hi, ints, ages]) => ({ k: ideaKey(t), t, c, lo, hi, shown: 0, kept: 0, top: 0, cut: 0, ints: [],
