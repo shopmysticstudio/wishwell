@@ -11,12 +11,6 @@ android {
         versionCode((System.getenv("WISHWELL_VERSION_CODE") ?: "1").toInteger())
         versionName(System.getenv("WISHWELL_VERSION_NAME") ?: "dev")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
-        // Only the 32-bit placeholder is built here; MediaPipe brings its own 64-bit libraries.
-        externalNativeBuild {
-            cmake {
-                abiFilters 'armeabi-v7a', 'x86'
-            }
-        }
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
@@ -59,12 +53,6 @@ android {
     packaging {
         jniLibs {
             excludes += ['**/libmediapipe_tasks_textgenai_jni.so']
-        }
-    }
-    externalNativeBuild {
-        cmake {
-            path file('src/main/cpp/CMakeLists.txt')
-            version '3.22.1'
         }
     }
 }
