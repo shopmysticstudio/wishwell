@@ -1,5 +1,6 @@
 /* Wishwell beta: on-phone ranking.
-   - Downloads the saved idea pool with its scores once (cached a few hours) and ranks it on the phone.
+   - Keeps the idea pool with its scores on the phone (the copy this page ships with, then the newest one
+     fetched; checked once a day by version) and ranks it on the phone.
    - A small text model (ml/, MediaPipe Text Embedder) turns short texts into numbers, so typed interests
      match pool ideas by meaning, near repeats are dropped, and the next round is ready before it's asked for.
    - The AI stays the fallback: a round only skips the AI when the pool has enough good matches.
@@ -21,7 +22,9 @@ const BASE = AI_ON ? String(CFG.aiUrl).trim().replace(/\/+$/, "") : "";
 const code = () => window.WISHWELL_ACCESS_CODE || "";
 const ML = new URL("ml/", location.href).href;
 const POOL_KEY = "wishwell-beta-pool-v1", VEC_KEY = "wishwell-beta-vec-v2", PAST_KEY = "wishwell-beta-past-v1";
-const POOL_HOURS = 6;
+// The idea list lives on the phone: the copy this page ships with (pool.json), then the last one fetched.
+// Once a day the phone sends its version and gets either "same" (a few bytes) or the new list.
+const POOL_CHECK_HOURS = 24;
 // Scores are on centered vectors (see MEAN): unrelated gift ideas sit near 0, a clear match is 0.3 and up.
 const TH = 0.3;         // a term and an idea this close count as a real match
 const DUP = 0.75;       // this close, and most of the words shared, is the same idea (0.95 and up always is)
@@ -124,17 +127,36 @@ function sim(a, b, va, vb) { if (va && vb) return dot(va, vb); return wsim(a, b)
 /* ---------- the pool ---------- */
 async function loadPool() {
   if (W.pool) return W.pool;
-  try { const c = JSON.parse(localStorage.getItem(POOL_KEY) || "null"); if (c && Date.now() - c.at < POOL_HOURS * 3600e3) { usePool(c); return W.pool; } } catch (e) {}
+  let c = null;
+  try { c = JSON.parse(localStorage.getItem(POOL_KEY) || "null"); } catch (e) {}
+  if (!c || !Array.isArray(c.pool)) {
+    c = null;
+    try { const r = await fetch("pool.json"); if (r.ok) { c = await r.json(); c.at = 0; if (!Array.isArray(c.pool)) c = null; } } catch (e) {}
+  }
+  if (c) {
+    usePool(c);
+    // Due for its daily check: done in the background, kept for next time.
+    if (Date.now() - (c.at || 0) > POOL_CHECK_HOURS * 3600e3) poolCheck(c);
+    return W.pool;
+  }
+  const d = await poolCheck(null);
+  if (d) usePool(d);
+  return W.pool;
+}
+function keepPool(d) { try { localStorage.setItem(POOL_KEY, JSON.stringify(d)); } catch (e) {} }
+// Asks the server whether the list changed. Returns the list to use, or null.
+async function poolCheck(c) {
   if (!BASE || !code()) return null;
   try {
-    const r = await fetch(BASE + "/pool", { method: "POST", headers: { "content-type": "application/json", "x-beta-code": code() }, body: "{}" });
+    const r = await fetch(BASE + "/pool", { method: "POST", headers: { "content-type": "application/json", "x-beta-code": code() }, body: JSON.stringify(c && c.v ? { have: c.v } : {}) });
     if (!r.ok) return null;
-    const d = await r.json(); d.at = Date.now();
-    // A partial pool (the server's database was unreachable) is used now but not kept.
-    if (!d.partial) try { localStorage.setItem(POOL_KEY, JSON.stringify(d)); } catch (e) {}
-    usePool(d);
+    const d = await r.json();
+    if (d.same && c) { c.at = Date.now(); keepPool(c); return c; }
+    if (!Array.isArray(d.pool)) return null;
+    // A partial list (the server's database was unreachable) is used only with nothing else, and never kept.
+    if (d.partial) return c ? null : d;
+    d.at = Date.now(); keepPool(d); return d;
   } catch (e) { return null; }
-  return W.pool;
 }
 function usePool(d) {
   W.f = d.f || {}; W.seeds = d.seeds || {}; W.tags = d.tags || {}; W.votes = d.votes || {}; VOCAB = null;

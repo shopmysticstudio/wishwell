@@ -497,7 +497,11 @@ async function load() {
   const m = html.match(/const BANK=\[\n([\s\S]*?)\n\];/);
   const bank = m ? JSON.parse("[" + m[1].replace(/,\s*$/, "") + "]") : [];
   let data = { pool: [], f: {} };
-  try { data = await post("/map"); } catch (e) { status.textContent = "Couldn't reach Wishwell, showing starter ideas with rough scores."; }
+  // The idea list the app keeps on this phone (checked once a day), so opening the map asks the server nothing.
+  let kept = null;
+  try { kept = JSON.parse(localStorage.getItem("wishwell-beta-pool-v1") || "null"); } catch (e) {}
+  if (kept && Array.isArray(kept.pool) && Date.now() - (kept.at || 0) < 24 * 3600e3) data = { pool: kept.pool.filter(p => p && p.t && !p.gap), f: kept.f || {} };
+  else try { data = await post("/map"); } catch (e) { status.textContent = "Couldn't reach Wishwell, showing starter ideas with rough scores."; }
   const all = new Map();
   for (const b of bank) { const k = key(b[0]); if (!all.has(k)) all.set(k, { k, t: nice(b[0]), c: b[1], lo: b[2], hi: b[3], tags: b[4], src: "starter" }); }
   for (const p of data.pool) { if (!all.has(p.k)) all.set(p.k, { k: p.k, t: nice(p.t), c: COLORS[p.c] ? p.c : "Other", lo: p.lo, hi: p.hi, ints: p.ints, src: "ai" }); }
