@@ -1825,6 +1825,86 @@ async function loadPoolRows(){
     const row=[t,CATS[p.c]?p.c:"Other",Math.max(0,+p.lo||0),Math.max(0,+p.hi||+p.lo||0),(Array.isArray(p.ints)?p.ints:[]).join(" ").toLowerCase(),""];
     row.kid=!!age[0];row.grown=!!(age[1]||age[2]);POOLB.push(row)});
 }
+/* Gift map in the picks. Every idea has a spot on the map: its kind, interests, age fit, five factors (hands-on,
+   social, lasting, outdoor, skill) and price, the same numbers the 3D map page uses. AI scores where the AI has
+   scored it, release-time estimates for starter ideas (map/bankf.json), word guesses otherwise. The person's dot
+   starts from the quiz, moves toward what they circle and away from what they cut, and ideas near it rank higher. */
+var MAPF=null;const MVC=new Map();
+const MK=t=>String(t||"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim().slice(0,80);
+const M_CATS=Object.keys(CATS),M_INTS=["Tech","Gaming","Making","Art","Music","Sports","Outdoors","Space and science","Books","Cooking","Style","Room setup","Cars","Pets","Puzzles","Beauty","Jewelry","Travel","Movies and shows","Crafts","Coffee and tea","Self-care","Friends and parties"];
+const M_CAT_INT={Tech:"Tech",Gaming:"Gaming",Making:"Making",Art:"Art",Music:"Music",Sports:"Sports",Outdoors:"Outdoors",Science:"Space and science",Books:"Books",Food:"Cooking",Style:"Style",Room:"Room setup",Beauty:"Beauty",Experiences:"Travel"};
+const M_FAC=["hands","social","lasting","outdoor","skill"],MW={cat:1.1,int:0.75,age:0.6,fac:1,price:1.3};
+const M_DIM=M_CATS.length+M_INTS.length+3+M_FAC.length+1,M_FO=M_CATS.length+M_INTS.length+3;
+const mPrice=p=>Math.min(1,Math.log2(Math.max(1,p)+1)/Math.log2(1000));
+async function loadMapF(){
+  if(MAPF)return;const f={};let d=null;
+  try{const c=JSON.parse(localStorage.getItem(PKEY)||"null");if(c&&c.d&&c.d.f)d=c.d}catch(e){}
+  if(!d){try{const r=await fetch("map/pool.json",{cache:"no-cache"});if(r.ok)d=await r.json()}catch(e){}}
+  if(d&&d.f&&typeof d.f==="object")for(const k in d.f){const x=d.f[k];if(x&&Array.isArray(x.age))f[k]=x}
+  try{const r=await fetch("map/bankf.json");if(r.ok){const e=(await r.json()).f||{};for(const k in e){const a=e[k];if(!f[k]&&Array.isArray(a)&&a.length>=7)f[k]={hands:a[0],social:a[1],lasting:a[2],outdoor:a[3],skill:a[4],age:a[5],ints:a[6]}}}}catch(e){}
+  MAPF=f;MVC.clear();
+}
+function mGuess(t,c,tags){
+  const w=(t+" "+(tags||"")).toLowerCase(),h=re=>re.test(w);
+  return{age:h(/\bkids?\b|toddler|plush|\btoy\b/)?[1,1,0]:[0,1,1],
+    hands:h(/kit|build|diy|make|craft|lego|model|knit|paint|draw|sew|solder|garden|cook|bake|brew|carv|print/)?3:1,
+    social:h(/game|party|board|cards|couple|family|group|friends|tickets|class|duo|picnic/)?3:1,
+    lasting:h(/snack|candy|chocolate|coffee|\btea\b|candle|bath|soap|treat|sauce|jerky|cookie|subscription|tickets|class|experience|lesson|refill|bomb/)?1:3,
+    outdoor:c==="Outdoors"||h(/hike|hiking|camp|bike|garden|beach|trail|fishing|tent|ski|kayak|outdoor/)?3:c==="Sports"?2:0,
+    skill:h(/pro\b|advanced|expert|instrument|guitar|drone|telescope|ukulele|piano|violin|camera/)?3:1,
+    ints:M_CAT_INT[c]?[M_CAT_INT[c]]:[]};
+}
+function mVec(t,c,lo,hi,tags){
+  const k=MK(t);if(MVC.has(k))return MVC.get(k);
+  const f=(MAPF&&MAPF[k])||mGuess(t,c,tags),v=new Float32Array(M_DIM);
+  v[Math.max(0,M_CATS.indexOf(c))]=MW.cat;
+  const ints=new Set(f.ints||[]);if(M_CAT_INT[c]&&!(MAPF&&MAPF[k]))ints.add(M_CAT_INT[c]);
+  M_INTS.forEach((x,i)=>{if(ints.has(x))v[M_CATS.length+i]=MW.int});
+  const o=M_CATS.length+M_INTS.length;(f.age||[0,1,1]).slice(0,3).forEach((a,i)=>v[o+i]=a*MW.age);
+  M_FAC.forEach((x,i)=>v[M_FO+i]=(f[x]??2)/4*MW.fac);
+  v[M_DIM-1]=mPrice(((+lo||0)+(+hi||+lo||0))/2)*MW.price;
+  MVC.set(k,v);return v;
+}
+/* Closeness to the dot for each candidate, as a score bonus (positive = near). Empty when the map can't place anyone. */
+function mapScores(cands){
+  const out=new Map();if(!cands.length)return out;
+  const all=ideaSource(),rows=all.map(b=>mVec(b[0],b[1],b[2],b[3],b[4]));if(rows.length<5)return out;
+  const ints=new Set(S.ints),bud=Number(S.budget)||0;
+  // Start: the ideas that fit the picked interests and budget, averaged, then the quiz answers set the factors (as on the map page).
+  const fit=all.map((b,i)=>[b,rows[i]]).filter(([b,v])=>M_INTS.some((x,j)=>ints.has(x)&&v[M_CATS.length+j]>0)).filter(([b])=>!bud||bud>=9999||b[2]<=bud).map(x=>x[1]);
+  const base=fit.length>=5?fit:rows,st=new Float32Array(M_DIM);
+  base.forEach(r=>r.forEach((x,i)=>st[i]+=x/base.length));
+  M_INTS.forEach((x,i)=>{if(ints.has(x))st[M_CATS.length+i]=Math.max(st[M_CATS.length+i],MW.int*0.8)});
+  const ag={teen:[0.3,1,0.3],young:[0,0.4,1],adult:[0,0.1,1],mid:[0,0,1],older:[0,0,1]}[S.age];
+  if(ag)ag.forEach((a,i)=>st[M_CATS.length+M_INTS.length+i]=a*MW.age);
+  const q=S.quiz||{},setF=(n,v)=>{st[M_FO+M_FAC.indexOf(n)]=v*MW.fac};
+  if(q.sat2===0)setF("social",0.8);else if(q.sat2===1)setF("social",0.2);else if(q.sat2===2)setF("social",0.5);
+  if(q.aft===0)setF("outdoor",0.75);else if(q.aft===1){setF("hands",0.85);setF("outdoor",0.15)}else if(q.aft===2){setF("hands",0.7);setF("outdoor",0.55)}
+  if(q.move===0)setF("outdoor",0.6);
+  if(S.style==="Practical")setF("lasting",0.85);else if(S.style==="Cozy")setF("social",0.3);
+  if(bud&&bud<9999)st[M_DIM-1]=mPrice(bud*0.6)*MW.price;else if(bud>=9999)st[M_DIM-1]=mPrice(300)*MW.price;
+  // The dot: start counts twice, circled ideas once, the top three 2.5 times each; cuts push it away.
+  const iv=i=>mVec(i.title,i.cat,i.lo,i.hi,"");
+  const kept=S.kept.map(byId).filter(i=>i&&i.status==="kept"),cuts=S.items.filter(i=>i.status==="cut");
+  const liked=kept.map((i,n)=>[iv(i),n<3?2.5:1]);
+  const acc=Float32Array.from(st,x=>x*2);let tot=2;liked.forEach(([v,w])=>{tot+=w;v.forEach((x,i)=>acc[i]+=x*w)});
+  const you=acc.map(x=>x/tot);
+  const cm=new Float32Array(M_DIM);cuts.forEach(c=>iv(c).forEach((x,i)=>cm[i]+=x/cuts.length));
+  if(cuts.length){const push=0.35*Math.min(1,cuts.length/3);you.forEach((x,i)=>you[i]=x+push*(x-cm[i]))}
+  // Personal weights: the parts that the likes share, or that set the cuts apart, count for more.
+  const w=new Float32Array(M_DIM).fill(1),n=liked.length+cuts.length;
+  if(n){const mu=new Float32Array(M_DIM),sd=new Float32Array(M_DIM),mL=new Float32Array(M_DIM);let tw=0,mx=0;
+    rows.forEach(r=>r.forEach((x,i)=>mu[i]+=x/rows.length));rows.forEach(r=>r.forEach((x,i)=>sd[i]+=(x-mu[i])**2/rows.length));
+    liked.forEach(([v,k])=>{tw+=k;v.forEach((x,i)=>mL[i]+=x*k)});
+    const d=new Float32Array(M_DIM);
+    for(let i=0;i<M_DIM;i++){d[i]=((tw?Math.abs(mL[i]/tw-mu[i]):0)+(cuts.length?0.6*Math.abs(cm[i]-mu[i]):0))/(Math.sqrt(sd[i])+0.05);mx=Math.max(mx,d[i])}
+    const k=1.6*Math.min(1,n/8);if(mx>0)for(let i=0;i<M_DIM;i++)w[i]=1+k*d[i]/mx}
+  const ds=cands.map(b=>{const v=mVec(b[0],b[1],b[2],b[3],b[4]);let s=0;for(let i=0;i<M_DIM;i++){const e=(v[i]-you[i])*w[i];s+=e*e}return Math.sqrt(s)});
+  const m=ds.reduce((a,b)=>a+b,0)/ds.length,sdv=Math.sqrt(ds.reduce((a,b)=>a+(b-m)**2,0)/ds.length)||1;
+  const wt=2+2*Math.min(1,n/6);
+  cands.forEach((b,i)=>out.set(b,-wt*Math.max(-2.5,Math.min(2.5,(ds[i]-m)/sdv))));
+  mapScores.you=you;mapScores.w=wt;return out;
+}
 const ideaSource=()=>isKid(S.age)?POOLB.filter(r=>r.kid):BANK.concat(POOLB.filter(r=>r.grown));
 function bankIdeas(n){
   const seen=new Set([...S.items.map(i=>i.title.toLowerCase()),...S.have]);const sig=signals();const mb=maxB();
@@ -1836,6 +1916,7 @@ function bankIdeas(n){
   const SB={Practical:["Making","Food","Sports","Tech"],"Wow factor":["Tech","Experiences"],Cozy:["Room","Food","Books"],"Surprise me":["Experiences","Other","Art"]}[S.style]||[];
   const P=tasteProfile();const learn=Math.min(1,P.n/3);
   const avoidS=AVOID_SETS();
+  const MAPS=MAPF?mapScores(pool):new Map();
   let noteHit=false;const foodOk=S.ints.includes("Cooking")||S.ints.includes("Coffee and tea");
   const scored=pool.map(b=>{const iw=ideaWords(b);const hit=new Map();let note=false;
     let strong=false,light=false;
@@ -1847,7 +1928,7 @@ function bankIdeas(n){
       if(cm&&!keptT.some(kt=>shared(tw,kt)>=cm))s-=12}
     const gen=isGen(b),niche=isNiche(b);let gate=0;
     let held=false;
-    s+=ageFit(b);
+    s+=ageFit(b);s+=MAPS.get(b)||0;
     if(avoidS.some(a=>{for(const x of iw)if(a.has(x))return true;return false}))s-=10;
     // Meaning score from the phone's embedder: closeness to likes, minus closeness to a cut idea. A clear match counts as a real interest.
     if(EMB){const e=EMB.get(b[0].toLowerCase());if(e){s+=18*e[0];if(e[0]>=0.2)strong=true;if(e[1]>0.55)s-=12*(e[1]-0.55);if(e[2]>=0.7)s-=80}}
@@ -1914,28 +1995,31 @@ function thinkOpen(){
   const tm={o,f:o.querySelector("iframe"),ready:false,q:null,fin:null,gone:false};
   tm.on=e=>{if(e.origin!==location.origin||e.source!==tm.f.contentWindow)return;const d=e.data||{};
     if(d.ww==="ready"){tm.ready=true;if(tm.q){tm.f.contentWindow.postMessage(tm.q,location.origin);tm.q=null}}
-    else if(d.ww==="shown"||d.ww==="fail"){tm.fin?tm.fin():thinkClose(tm)}};
+    else if(d.ww==="shown"){tm.fin?tm.fin("auto"):thinkClose(tm)}else if(d.ww==="fail"){tm.fin?tm.fin():thinkClose(tm)}};
   addEventListener("message",tm.on);
   o.querySelector(".tmskip").onclick=()=>tm.fin?tm.fin():thinkClose(tm);
   return tm;
 }
-function thinkClose(tm){if(!tm||tm.gone)return;tm.gone=true;removeEventListener("message",tm.on);tm.o.classList.add("out");setTimeout(()=>tm.o.remove(),380)}
-function thinkShow(tm,ideas){
+function thinkClose(tm){if(!tm||tm.gone)return;tm.gone=true;helpBoost(false);removeEventListener("message",tm.on);tm.o.classList.add("out");setTimeout(()=>tm.o.remove(),380)}
+/* min: the shortest time the ideas stay on screen before the map closes by itself (Skip always closes at once). */
+function thinkShow(tm,ideas,min){
   return new Promise(res=>{
     if(!tm||tm.gone||!ideas.length){thinkClose(tm);return res()}
-    let t1=0,t2=0;tm.fin=()=>{clearTimeout(t1);clearTimeout(t2);thinkClose(tm);res()};
+    let t1=0,t2=0,t3=0;const ts=Date.now();
+    const end=()=>{clearTimeout(t1);clearTimeout(t2);clearTimeout(t3);thinkClose(tm);res()};
+    tm.fin=e=>{if(e==="auto"&&min&&Date.now()-ts<min){if(!t3)t3=setTimeout(end,min-(Date.now()-ts));return}end()};
     tm.o.querySelector(".tmcap").textContent=`Here come ${ideas.length} new ideas, landing near you.`;
     const m={ww:"ideas",ideas:ideas.map(i=>({t:i.title,c:i.cat,lo:i.lo,hi:i.hi}))};
     if(tm.ready)tm.f.contentWindow.postMessage(m,location.origin);else tm.q=m;
-    t1=setTimeout(tm.fin,9000);t2=setTimeout(()=>{if(!tm.ready)tm.fin()},3000);
+    t1=setTimeout(end,9000);t2=setTimeout(()=>{if(!tm.ready)end()},3000);
   });
 }
 async function getIdeas(){
   if(busy)return;busy=true;S.round=(S.round||0)+1;const mb=$("#moreBtn");mb.disabled=true;
-  const msg=$("#msg");msg.innerHTML="";let got=0,note="";
-  if(aiOn()){
+  const msg=$("#msg");msg.innerHTML="";let got=0,note="";const wasAi=aiOn();
+  if(wasAi){
     mb.textContent="Thinking...";msg.innerHTML=`<p class="note">Asking AI for ideas that fit. This takes a few seconds.</p>`;
-    const tm=thinkOpen();
+    const tm=thinkOpen();if(tm)helpBoost(true);
     try{const ka=keptAiNew();got=await aiIdeas(8);S.aiRounds++;S.m.ai++;S.keptSent=[...(S.keptSent||[]),...ka].slice(-300);
       if(S.aiRounds===3)setTimeout(()=>openPlans("That's the 3 rounds of AI ideas a Free list gets. The Holiday Pass, coming soon, will unlock more. In this test you can keep going.","holiday"),900);
     }catch(e){const c=e&&e.code;
@@ -1948,7 +2032,9 @@ async function getIdeas(){
       if(c==="not_granted")sample=null}
     await thinkShow(tm,got?S.items.filter(i=>i.round===S.round&&i.src==="AI pick"):[]);
   }
-  if(got<4){await loadPoolRows();await embScore();const b=bankIdeas(8-got);got+=b;if(!got)msg.innerHTML=isKid(S.age)?`<p class="note">${POOLB.length?"That's every idea for young kids so far. Try another age, or more details on the Start page.":"Ideas for young kids come with the idea list, which hasn't loaded yet. Open the gift map once with a connection, then tap More ideas."}</p>`:`<p class="note">You've seen every starter idea for these interests. Add more details on the Start page.</p>`}
+  if(got<4){const tm=wasAi?null:thinkOpen(),t0=Date.now();if(tm){mb.textContent="Thinking...";tm.o.querySelector(".tmcap").textContent="Finding ideas near you on the gift map."}
+    await loadPoolRows();await loadMapF();await embScore();const b=bankIdeas(8-got);got+=b;
+    if(tm){helpBoost(true);await helpWait(Math.max(0,1200-(Date.now()-t0)));await thinkShow(tm,b?S.items.filter(i=>i.round===S.round&&i.src==="Starter idea"):[],2500)}if(!got)msg.innerHTML=isKid(S.age)?`<p class="note">${POOLB.length?"That's every idea for young kids so far. Try another age, or more details on the Start page.":"Ideas for young kids come with the idea list, which hasn't loaded yet. Open the gift map once with a connection, then tap More ideas."}</p>`:`<p class="note">You've seen every starter idea for these interests. Add more details on the Start page.</p>`}
   if(got&&!msg.querySelector(".err"))msg.innerHTML=!aiOn()&&bankIdeas.noteMiss?`<p class="note">None of the starter ideas matched the words in Details, so these come from the quiz. Words like puzzles, camping or coffee match best.</p>`:"";
   if(note)msg.innerHTML=`<p class="note">${note}</p>`;
   await labelBecause();
@@ -2357,6 +2443,10 @@ const helpWait=ms=>new Promise(r=>setTimeout(r,ms));
 const helpPost=async(path,body)=>{const ac=window.AbortController?new AbortController():null,tm=setTimeout(()=>ac&&ac.abort(),8000);
   try{return await fetch(AI_BASE+path,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body),signal:ac?ac.signal:undefined})}finally{clearTimeout(tm)}};
 const helpLater=ms=>{helpNext=Date.now()+ms;return false};
+/* While the gift map animation plays, sort as fast as the phone allows (no pause between ideas, no waiting on the
+   round). Battery saver, data saver, a warm phone, low battery and the service's own wait still stop it. */
+let helpFast=false;
+function helpBoost(on){helpFast=!!on;if(on)helpTag()}
 /* One batch: up to 30 ideas from the service, sorted 5 at a time, then one upload. True when it sorted some. */
 async function helpBatch(){
   const st=await nat("deviceState",{},2000).catch(()=>null);
@@ -2373,10 +2463,10 @@ async function helpBatch(){
   if(!items.length)return helpLater(rest);
   const refs=INTS.map(i=>i[0]+": "+i[1]),votes=[];
   for(let j=0;j<items.length;j+=HELP_CHUNK){
-    while(busy&&helpGo())await helpWait(1000);
+    while(busy&&!helpFast&&helpGo())await helpWait(250);
     if(!helpGo())break;
     const part=items.slice(j,j+HELP_CHUNK);
-    const r=await nat("sims",{items:part.map(it=>[String(it.k).slice(0,80),String(it.t).slice(0,80)+". "+String(it.c||"")]),refs,pause:HELP_PAUSE},15000).catch(()=>null);
+    const r=await nat("sims",{items:part.map(it=>[String(it.k).slice(0,80),String(it.t).slice(0,80)+". "+String(it.c||"")]),refs,pause:helpFast?0:HELP_PAUSE},15000).catch(()=>null);
     if(!r||!r.ready||!r.s)return helpLater(600000);
     part.forEach(it=>{const a=r.s[String(it.k).slice(0,80)];if(!a)return;
       votes.push({k:it.k,i:a.map((v,n)=>[INTS[n][0],v]).filter(x=>x[1]>=0.3).sort((x,y)=>y[1]-x[1]).slice(0,3).map(x=>x[0])})});
@@ -2389,7 +2479,9 @@ async function helpBatch(){
 async function helpTag(){
   if(helpBusy||!helpGo()||Date.now()<helpNext)return false;
   helpBusy=true;let any=false;
-  try{while(helpGo()&&Date.now()>=helpNext){if(await helpBatch())any=true;else if(Date.now()>=helpNext)break}}
+  try{while(helpGo()&&Date.now()>=helpNext){const t0=Date.now();if(await helpBatch())any=true;else if(Date.now()>=helpNext)break;
+    /* Two service calls a batch; at least 1.6 s a batch keeps a phone under the service's 80 calls a minute. */
+    const w=1600-(Date.now()-t0);if(w>0&&Date.now()>=helpNext&&helpGo())await helpWait(w)}}
   finally{helpBusy=false}
   return any;
 }

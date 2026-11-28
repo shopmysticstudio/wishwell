@@ -52,6 +52,11 @@ cd android && ./gradlew bundleRelease
 2. **Saved lists must survive the update.** Keep the app id, `capacitor.config.json`
    and the `wishbook-v1` storage key as they are. New saved fields need a default in
    `fresh()` in `app/index.html`, so old saved lists still load.
+2b. **Gift map scores for new starter ideas.** On a computer with Python, numpy and
+   `mediapipe` installed, run `python3 scripts/bank-factors.py pool/pool.json ../app/index.html ../app/map/bankf.json`
+   (with `pool/pool.json` saved from the AI service's `/map`) and commit `app/map/bankf.json`.
+   It estimates each starter idea's map spot from the ideas the AI has already scored, with no AI calls.
+   The build prints how many starter ideas have no map score; those fall back to word guesses.
 3. Raise the version in `release/version.json` (`code` must be higher than the last
    upload; `name` is what people see, like 2.0). Push to `android-app`. GitHub Actions
    builds `wishwell-N-signed.aab`, where N is the version code.

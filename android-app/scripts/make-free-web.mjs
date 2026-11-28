@@ -96,6 +96,19 @@ for (const bad of [/gumroad/i, /\bbuy\b/i, /\bpurchas/i, /\bwebsite\b/i, /\bchec
 }
 mkdirSync(join(out, "map"), { recursive: true });
 writeFileSync(join(out, "map", "index.html"), map);
+// Map scores for starter ideas, estimated at release time by scripts/bank-factors.py (no links, numbers and interest names only).
+const bankf = join(src, "map", "bankf.json");
+if (existsSync(bankf)) {
+  const txt = readFileSync(bankf, "utf8"), d = JSON.parse(txt);
+  if (typeof d.f !== "object" || /https?:\/\//i.test(txt)) throw new Error("Free app build: map/bankf.json looks wrong.");
+  writeFileSync(join(out, "map", "bankf.json"), txt);
+  const key = t => String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().slice(0, 80);
+  const bm = readFileSync(join(src, "index.html"), "utf8").match(/const BANK=\[\n([\s\S]*?)\n\];/);
+  const bank = bm ? JSON.parse("[" + bm[1].replace(/,\s*$/, "") + "]") : [];
+  const pf = existsSync(join(root, "pool", "pool.json")) ? JSON.parse(readFileSync(join(root, "pool", "pool.json"), "utf8")).f || {} : {};
+  const none = bank.filter(b => !d.f[key(b[0])] && !pf[key(b[0])]).length;
+  console.log(`Starter idea map scores: ${Object.keys(d.f).length} estimated; ${none} of ${bank.length} starter ideas have no map score (word guesses).`);
+}
 
 // The shared idea list ships inside the app (map/pool.json), saved from the AI service's /map at build time by
 // CI (scripts/fetch-pool.mjs). The map uses it when the service can't answer. Builds without it still work.

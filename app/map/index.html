@@ -518,19 +518,23 @@ async function load() {
   const m = html.match(/const BANK=\[\n([\s\S]*?)\n\];/);
   const bank = m ? JSON.parse("[" + m[1].replace(/,\s*$/, "") + "]") : [];
   let data = await poolData();
+  /* Scores for starter ideas the AI hasn't scored, estimated at release time from the ones it has (bankf.json). */
+  let est = {};
+  try { const r = await fetch("bankf.json"); if (r.ok) est = (await r.json()).f || {}; } catch (e) {}
+  const fromEst = a => Array.isArray(a) && a.length >= 7 ? { hands: a[0], social: a[1], lasting: a[2], outdoor: a[3], skill: a[4], age: a[5], ints: a[6], est: true } : null;
   if (!data) { data = { pool: [], f: {} }; status.textContent = "Showing ideas with rough scores."; }
   const all = new Map();
   for (const b of bank) { const k = key(b[0]); if (!all.has(k)) all.set(k, { k, t: nice(b[0]), c: b[1], lo: b[2], hi: b[3], tags: b[4], src: "starter" }); }
   for (const p of data.pool) { if (!all.has(p.k)) all.set(p.k, { k: p.k, t: nice(p.t), c: COLORS[p.c] ? p.c : "Other", lo: p.lo, hi: p.hi, ints: p.ints, src: "ai" }); }
   items = [...all.values()];
-  items.forEach(it => { it.f = data.f[it.k] || null; it.g = guess(it); it.v0 = vec(it); });
+  items.forEach(it => { it.f = data.f[it.k] || (it.src === "starter" ? fromEst(est[it.k]) : null); it.g = guess(it); it.v0 = vec(it); });
   const cats = [...new Set(items.map(it => it.c))];
   legend.innerHTML += cats.map(c => `<span><i style="background:${COLORS[c]}"></i>${c}</span>`).join("");
   start = startVec(items); reweight();
   layout(false); refresh();
   if (THINK) return thinkStart();
-  const n = items.filter(it => it.f).length;
-  status.textContent = n ? `${n} of ${items.length} ideas scored by AI, the rest roughly.` : "Rough scores from each idea's words.";
+  const n = items.filter(it => it.f && !it.f.est).length, ne = items.filter(it => it.f && it.f.est).length;
+  status.textContent = n ? `${n} of ${items.length} ideas scored by AI` + (ne ? `, ${ne} estimated from similar ones` : "") + (n + ne < items.length ? ", the rest roughly." : ".") : ne ? `${ne} ideas estimated from similar ones, the rest roughly.` : "Rough scores from each idea's words.";
 }
 load().catch(e => { $("#status").textContent = "The map didn't load. Try again in a minute."; if (THINK) tell({ ww: "fail" }); });
 
