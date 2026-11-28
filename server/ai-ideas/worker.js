@@ -1646,37 +1646,40 @@ function rankPool(data, q, n) {
    scores them against the interests with its own text model while idle, and sends back only the interests
    it picked. An interest counts once 3 votes agree and at least 60% of the devices that looked at that idea
    picked it, so one bad device can't change the pool. Votes are limited per network. */
-const VOTE_TABLES = ["CREATE TABLE IF NOT EXISTS tag_votes (key TEXT NOT NULL, value TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (key, value))",
+// A tag counts once this many separate votes agree on it, and they are at least 60% of the votes on that idea.
+const TAG_AGREE = 2;
+const VOTE_TABLES = ["CREATE TABLE IF NOT EXISTS tag_voters (key TEXT NOT NULL, net TEXT NOT NULL, PRIMARY KEY (key, net))",
+  "CREATE TABLE IF NOT EXISTS tag_votes (key TEXT NOT NULL, value TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (key, value))",
   "CREATE TABLE IF NOT EXISTS tag_subs (key TEXT PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0)"];
 async function agreedVotes(db) {
   const out = {};
   try {
-    const rows = (await db.prepare("SELECT v.key AS key, v.value AS value FROM tag_votes v JOIN tag_subs s ON s.key = v.key WHERE v.n >= 3 AND v.n * 5 >= s.n * 3").all()).results || [];
+    const rows = (await db.prepare("SELECT v.key AS key, v.value AS value FROM tag_votes v JOIN tag_subs s ON s.key = v.key WHERE v.n >= ?1 AND v.n * 5 >= s.n * 3").bind(TAG_AGREE).all()).results || [];
     for (const r of rows) (out[r.key] = out[r.key] || []).push(r.value);
   } catch (e) {}
   return out;
 }
-async function tagWork(db, snap) {
+async function tagWork(db, snap, max = 12) {
   await runAll(db, VOTE_TABLES.map(q => db.prepare(q)));
   if (snap) {
     // From the snapshot: shown ideas with no gift map scores or hand tags, checked against D1 by key.
     const cand = snap.pool.filter(p => !p.gap && !p.seed && !(snap.f || {})[p.k] && !TAGS[p.k]);
     for (let i = cand.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [cand[i], cand[j]] = [cand[j], cand[i]]; }
-    const pick = cand.slice(0, 40), keys = pick.map(p => p.k);
+    const pick = cand.slice(0, max + 30), keys = pick.map(p => p.k);
     const scored = await knownKeys(db, "idea_factors", keys), subs = {};
     for (let i = 0; i < keys.length; i += 50) {
       const part = keys.slice(i, i + 50);
       for (const r of ((await db.prepare(`SELECT key, n FROM tag_subs WHERE key IN (${part.map((_, j) => "?" + (j + 1)).join(",")})`).bind(...part).all()).results || [])) subs[r.key] = r.n;
     }
-    return pick.filter(p => !scored.has(p.k) && (subs[p.k] || 0) < 8).slice(0, 12).map(p => ({ k: p.k, t: p.t, c: p.c }));
+    return pick.filter(p => !scored.has(p.k) && (subs[p.k] || 0) < 8).slice(0, max).map(p => ({ k: p.k, t: p.t, c: p.c }));
   }
   const rows = (await db.prepare(`SELECT i.key AS k, i.title AS t, i.category AS c FROM ideas i LEFT JOIN idea_factors f ON f.key = i.key
-      LEFT JOIN tag_subs s ON s.key = i.key WHERE i.shown > 0 AND f.key IS NULL AND COALESCE(s.n, 0) < 8 ORDER BY RANDOM() LIMIT 30`).all()).results || [];
-  return rows.filter(r => !TAGS[r.k]).slice(0, 12);
+      LEFT JOIN tag_subs s ON s.key = i.key WHERE i.shown > 0 AND f.key IS NULL AND COALESCE(s.n, 0) < 8 ORDER BY RANDOM() LIMIT ?1`).bind(max + 20).all()).results || [];
+  return rows.filter(r => !TAGS[r.k]).slice(0, max);
 }
-function voteStatements(db, raw) {
+function voteStatements(db, raw, max = 12) {
   const st = [], done = new Set();
-  for (const v of (Array.isArray(raw && raw.votes) ? raw.votes : []).slice(0, 12)) {
+  for (const v of (Array.isArray(raw && raw.votes) ? raw.votes : []).slice(0, max)) {
     const k = ideaKey(v && v.k);
     if (!k || done.has(k) || TAGS[k]) continue;
     done.add(k);
@@ -1931,11 +1934,11 @@ async function handle(request, env, ctx) {
     // called /hit or /log, so the site uses /v and /r. The old names keep working.
     const path = path0 === "/r" ? "/log" : path0 === "/v" ? "/hit" : path0;
     if (request.method === "OPTIONS") {
-      if (appOrigin && path !== "/verify" && path !== "/" && path !== "/signal" && path !== "/log" && path !== "/map" && !path.startsWith("/codes")) return reply({ error: "origin_not_allowed" }, 403);
+      if (appOrigin && path !== "/verify" && path !== "/" && path !== "/signal" && path !== "/log" && path !== "/map" && path !== "/tagwork" && path !== "/tagvotes" && !path.startsWith("/codes")) return reply({ error: "origin_not_allowed" }, 403);
       return new Response(null, { status: 204, headers: cors });
     }
     if (request.method !== "POST") return reply({ error: "use_post" }, 405);
-    if (appOrigin && !(path === "/verify" || path === "/signal" || path === "/log" || path === "/map" || path.startsWith("/codes") || (path === "/" && request.headers.get("x-pass-key")))) return reply({ error: "origin_not_allowed" }, 403);
+    if (appOrigin && !(path === "/verify" || path === "/signal" || path === "/log" || path === "/map" || path === "/tagwork" || path === "/tagvotes" || path.startsWith("/codes") || (path === "/" && request.headers.get("x-pass-key")))) return reply({ error: "origin_not_allowed" }, 403);
     if (path !== "/" && path !== "/verify" && path !== "/signal" && path !== "/photo" && path !== "/waitlist" && path !== "/hit" && path !== "/log" && path !== "/codes" && path !== "/codes/add" && path !== "/codes/vote" && path !== "/map" && path !== "/map/score" && path !== "/reward" && path !== "/pool" && path !== "/rank" && path !== "/findings" && path !== "/tagwork" && path !== "/tagvotes" && !/^\/swipe\/(new|get|vote|votes)$/.test(path)) return reply({ error: "not_found" }, 404);
 
     const maxBody = path === "/photo" ? MAX_PHOTO_BODY : MAX_BODY;
@@ -2060,6 +2063,44 @@ async function handle(request, env, ctx) {
       return reply(snap ? { pool: snap.pool.filter(p => !p.gap), f: snap.f || {}, v } : { pool: [], f: {} }, 200);
     };
     if (appOrigin && path === "/map") return mapRead();
+
+    /* "Help improve Wishwell" from the Android app (5.0 and up; on by default, off on the Share tab): the
+       phone sorts public idea titles into interests on its own model. /tagwork {n} hands out up to 30
+       titles ({items: [{k, t, c}]}), /tagvotes takes {votes: [{k, i: [interest names]}]}, up to 30. No beta
+       code and no device id. Each network may ask APP_TAG_WORK_DAILY times and send APP_TAG_VOTES_DAILY
+       batches a US Eastern day, all phones together APP_TAG_GLOBAL_DAILY batches, and a network's vote on
+       an idea counts once ever (tag_voters keeps a hash of the network, never the address), so the
+       TAG_AGREE votes a tag needs come from different networks. */
+    if (appOrigin && (path === "/tagwork" || path === "/tagvotes")) {
+      if (!env.DB || String(env.APP_TAGGING || "on") === "off") return path === "/tagwork" ? reply({ items: [] }, 200) : new Response(null, { status: 204, headers: cors });
+      if (env.HITS && typeof env.HITS.limit === "function") {
+        try { const { success } = await env.HITS.limit({ key: "tagapp:" + network(ip) }); if (!success) return reply({ error: "rate_limited" }, 429); } catch (e) {}
+      }
+      const day = statsDay(env), net = (await sha("wishwell-net:" + network(ip))).slice(0, 20), most = num(env.APP_TAG_MAX, 30);
+      if (path === "/tagwork") {
+        if (!await readsOk(env)) return reply({ items: [] }, 200);
+        if (!await reserve(env.DB, [["tagw:" + day + ":" + net, num(env.APP_TAG_WORK_DAILY, 4), 172800]])) return reply({ items: [] }, 200);
+        const snap = await poolSnap(env, later).catch(() => null);
+        const n = Math.max(1, Math.min(most, Math.floor(Number(raw && raw.n)) || most));
+        return reply({ items: snap ? await tagWork(env.DB, snap, n) : [] }, 200);
+      }
+      const votes = (Array.isArray(raw && raw.votes) ? raw.votes : []).slice(0, most);
+      if (!votes.length) return new Response(null, { status: 204, headers: cors });
+      if (!await reserve(env.DB, [["tagv:" + day + ":" + net, num(env.APP_TAG_VOTES_DAILY, 2), 172800], ["tagvall:" + day, num(env.APP_TAG_GLOBAL_DAILY, 5000), 172800]]))
+        return reply({ error: "limit" }, 429);
+      await runAll(env.DB, VOTE_TABLES.map(q => env.DB.prepare(q)));
+      // Only ideas this network hasn't voted on before.
+      const fresh = [];
+      for (const v of votes) {
+        const k = ideaKey(v && v.k);
+        if (!k || TAGS[k] || fresh.some(f => ideaKey(f.k) === k)) continue;
+        const got = await env.DB.prepare("INSERT OR IGNORE INTO tag_voters (key, net) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM ideas WHERE key = ?1) RETURNING key").bind(k, net).first();
+        if (got) fresh.push(v);
+      }
+      const st = voteStatements(env.DB, { votes: fresh }, most);
+      if (st.length) await runAll(env.DB, st);
+      return new Response(null, { status: 204, headers: cors });
+    }
 
 
     /* /swipe/get and /swipe/vote: the person a list is for opens the giver's link (no beta code or

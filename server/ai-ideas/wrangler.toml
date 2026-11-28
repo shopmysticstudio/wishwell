@@ -87,6 +87,14 @@ REQUESTS_STOP = "150000"
 # guess of its cost and refuses the call once the UTC day would pass this (rounds then get the
 # "AI is busy" answer and starter ideas). Keep it under 10000 to never pay for AI.
 AI_DAILY_STOP = "9000"
+# "Help improve Wishwell" from the Android app (no beta code or device id). "off" closes it. Up to APP_TAG_MAX
+# ideas a call; per network per US Eastern day, APP_TAG_WORK_DAILY asks and APP_TAG_VOTES_DAILY vote batches;
+# APP_TAG_GLOBAL_DAILY batches from all phones together.
+APP_TAGGING = "on"
+APP_TAG_MAX = "30"
+APP_TAG_WORK_DAILY = "4"
+APP_TAG_VOTES_DAILY = "2"
+APP_TAG_GLOBAL_DAILY = "5000"
 # Leftover-AI gap filling (see [triggers]): "off" turns it off. Neurons kept back for live rounds, about
 # what one word costs, most words a night, and how many phones must report a word first.
 GAP_FILL = "on"

@@ -90,6 +90,43 @@ aiCalls = 0; await worker.scheduled({}, { ...env, REQUESTS_STOP: "10" }, { waitU
 assert.equal(aiCalls, 0);
 T.USE.total.reqs = 0;
 
+// "Help improve Wishwell" from the Android app: no beta code or device id, capped per network per day.
+for (let i = 0; i < 40; i++) { const sfx = i ? " " + i : ""; sql.exec(`INSERT OR IGNORE INTO ideas (key, title, category, lo_sum, hi_sum, shown, kept, top, cut, first_day, last_day) VALUES ('zz test lamp${sfx}', 'Zz test lamp${sfx}', 'Room', 20, 40, 3, 1, 0, 0, '${day}', '${day}')`); }
+Object.assign(T.SNAP, { d: null, at: 0, built: 0, down: 0 });
+const app = async (path, body, ip = "8.8.8.8", e = env) => { const r = await worker.fetch(new Request("https://w.example" + path, { method: "POST", body: JSON.stringify(body), headers: { Origin: "https://localhost", "content-type": "application/json", "CF-Connecting-IP": ip } }), e, { waitUntil() {} }); return [r.status, r.status === 204 ? null : await r.json().catch(() => null), r]; };
+let [as, ab, ar] = await app("/tagwork", {});
+assert.equal(as, 200); assert.ok(ab.items.length && ab.items.every(i => i.k && i.t && i.c), JSON.stringify(ab)); assert.equal(ar.headers.get("Access-Control-Allow-Origin"), "https://localhost");
+assert.ok(ab.items.length <= 30);
+[as, ab] = await app("/tagwork", { n: 500 }); assert.ok(ab.items.length > 12 && ab.items.length <= 30, "up to 30 a call " + ab.items.length);
+[as, ab] = await app("/tagwork", { n: 5 }); assert.ok(ab.items.length <= 5);
+await app("/tagwork", {});
+[as, ab] = await app("/tagwork", {}); assert.deepEqual(ab.items, [], "past 4 a day the network gets nothing");
+const pre = await worker.fetch(new Request("https://w.example/tagvotes", { method: "OPTIONS", headers: { Origin: "https://localhost" } }), env, { waitUntil() {} });
+assert.equal(pre.status, 204);
+const thirty = Array.from({ length: 35 }, (_, i) => ({ k: ("zz test lamp " + (i + 1)).trim(), i: ["Space and science"] }));
+[as] = await app("/tagvotes", { votes: [{ k: "zz test lamp", i: ["Space and science", "Not an interest"] }, ...thirty] }); assert.equal(as, 204);
+assert.equal(sql.prepare("SELECT n FROM tag_votes WHERE key = 'zz test lamp' AND value = 'Space and science'").get().n, 1);
+assert.equal(sql.prepare("SELECT COUNT(*) n FROM tag_votes WHERE value = 'Not an interest'").get().n, 0);
+assert.equal(sql.prepare("SELECT COUNT(*) n FROM tag_subs WHERE key LIKE 'zz test lamp%'").get().n, 30, "up to 30 votes a batch");
+// The same network voting again on an idea doesn't count twice.
+[as] = await app("/tagvotes", { votes: [{ k: "zz test lamp", i: ["Space and science"] }] }); assert.equal(as, 204);
+assert.equal(sql.prepare("SELECT n FROM tag_votes WHERE key = 'zz test lamp' AND value = 'Space and science'").get().n, 1);
+assert.deepEqual(await T.agreedVotes(env.DB), {}, "one network can't make a tag count");
+[as] = await app("/tagvotes", { votes: [{ k: "zz test lamp", i: ["Space and science"] }] }); assert.equal(as, 429, "a network sends 2 batches a day");
+// A second network agreeing makes it count.
+[as] = await app("/tagvotes", { votes: [{ k: "zz test lamp", i: ["Space and science"] }] }, "9.9.9.1"); assert.equal(as, 204);
+assert.deepEqual((await T.agreedVotes(env.DB))["zz test lamp"], ["Space and science"]);
+// All phones together stop at the global cap.
+[as] = await app("/tagvotes", { votes: [{ k: "zz test lamp 2", i: ["Space and science"] }] }, "6.6.6.1", { ...env, APP_TAG_GLOBAL_DAILY: "3" }); assert.equal(as, 429, "global cap");
+// Other beta-only routes stay closed to the app.
+[as] = await app("/findings", { gaps: ["x"] }); assert.equal(as, 403);
+[as] = await app("/pool", {}); assert.equal(as, 403);
+// "off" closes it.
+[as, ab] = await app("/tagwork", {}, "7.7.7.7", { ...env, APP_TAGGING: "off" }); assert.deepEqual(ab.items, []);
+const voters = sql.prepare("SELECT COUNT(*) n FROM tag_voters").get().n;
+[as] = await app("/tagvotes", { votes: [{ k: "zz test lamp 3", i: ["Space and science"] }] }, "7.7.7.7", { ...env, APP_TAGGING: "off" }); assert.equal(as, 204);
+assert.equal(sql.prepare("SELECT COUNT(*) n FROM tag_voters").get().n, voters, "off writes nothing new");
+
 // Counts are written after each request (within a minute), not only every few minutes.
 await T.readsToday(env, true);
 const r0 = get("reqs:" + day); T.RD.at = Date.now() - 61e3;
