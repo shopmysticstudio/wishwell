@@ -1,10 +1,9 @@
 /* Wishwell page counter. Counts one page view per visit, and clicks on a few buttons, as daily
    totals: the page, the site you came from (domain only), and phone or desktop. No cookies, no ids,
-   nothing saved on your device. Follows the app's sharing pop-up (the same choice the round log uses):
-   skipped after No thanks, and skipped if your browser asks sites not to track you unless you said Count me in. */
+   nothing saved on your device. On by default; skipped after No thanks in the app's privacy notice or with
+   the Share tab switch off (the same choice the round log uses). */
 (function () {
   if (location.hostname !== "shopmysticstudio.github.io") return;
-  var priv = !!(navigator.globalPrivacyControl || navigator.doNotTrack === "1" || window.doNotTrack === "1");
   var choice = "";
   try { choice = localStorage.getItem("wishwell-share-ok") || ""; } catch (e) {}
   var to = "https://wishwell-ai-ideas.shopmysticstudio.workers.dev/v";
@@ -35,9 +34,9 @@
       if (t) send(t.getAttribute("data-count"));
     }, true);
   }
-  // The app calls this when you say yes in its Do Not Track pop-up, so this visit counts too.
+  // The app calls this when sharing is turned back on, so this visit counts too.
   window.wishwellCountStart = function () { stopped = false; start(); };
   // ...and this when you say No thanks, so nothing more is counted.
   window.wishwellCountStop = function () { stopped = true; };
-  if (choice !== "no" && (!priv || choice === "yes")) start();
+  if (choice !== "no") start();
 })();
