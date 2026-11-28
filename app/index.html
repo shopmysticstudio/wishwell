@@ -250,6 +250,7 @@ footer{max-width:1100px;margin:0 auto;padding:10px max(5vw,16px) 30px;font-size:
   <details id="cutBox"><summary>Cut items (<span id="cutN">0</span>)</summary><div class="cutlist" id="cutList"></div></details>
   <details id="haveBox"><summary>Already have (<span id="haveN">0</span>)</summary><div class="cutlist" id="haveList"></div></details>
   <label class="small muted trackT"><input type="checkbox" id="trackT" checked> Help improve ideas by sending anonymous choices (no name, email or Details)</label>
+  <label class="small muted trackT" id="helpLine" hidden><input type="checkbox" id="helpT" checked> Help improve Wishwell: once a day, while the app sits idle, this phone sorts a few public gift ideas into interests and sends back only that sorting (nothing about you or your lists)</label>
 </section>
 
 <section class="view" id="v-rank" hidden>
@@ -2265,6 +2266,40 @@ if(NATIVE){
   if(S.bday&&S.bday.on)setTimeout(()=>setBday(false),4000);
 }
 
+/* Help improve Wishwell (on unless switched off): once a day, after the app has sat open and untouched for 20
+   seconds, the phone asks the AI service for up to 12 public idea titles that still need interests, rates each
+   against the interest list with its own text model, and sends back only the interests it picked (no device id,
+   nothing about the person or their lists). It is kept light: background priority, a pause between ideas, and
+   it skips the day's turn on battery saver, data saver, under 30% battery when not charging, or a warm phone. */
+const HELP_KEY="wishwell-help-tag",HELP_DAY="wishwell-help-day";
+const helpOn=()=>{try{return localStorage.getItem(HELP_KEY)!=="off"}catch(e){return true}};
+let lastAct=Date.now(),helpBusy=false;
+["pointerdown","keydown","scroll"].forEach(ev=>addEventListener(ev,()=>{lastAct=Date.now()},{passive:true,capture:true}));
+async function helpTag(){
+  if(!NATIVE||!AI_BASE||!helpOn()||helpBusy||busy||!S.ageOk||S.u13||document.visibilityState!=="visible")return false;
+  let day="";try{day=localStorage.getItem(HELP_DAY)||""}catch(e){}const today=new Date().toDateString();if(day===today)return false;
+  if(Date.now()-lastAct<20000)return false;
+  helpBusy=true;
+  try{
+    const st=await nat("deviceState",{},2000).catch(()=>null);
+    if(!st||!st.ok||st.saver||st.dataSaver||st.thermal>=2||(st.battery>=0&&st.battery<30&&!st.charging))return false;
+    try{localStorage.setItem(HELP_DAY,today)}catch(e){}
+    const ac=window.AbortController?new AbortController():null,tm=setTimeout(()=>ac&&ac.abort(),8000);
+    let items=[];try{const r=await fetch(AI_BASE+"/tagwork",{method:"POST",headers:{"content-type":"application/json"},body:"{}",signal:ac?ac.signal:undefined});if(!r.ok)return false;const d=await r.json();items=(d&&Array.isArray(d.items)?d.items:[]).filter(it=>it&&it.k&&it.t).slice(0,12)}catch(e){return false}finally{clearTimeout(tm)}
+    if(!items.length)return false;
+    const r=await nat("sims",{items:items.map(it=>[String(it.k).slice(0,80),String(it.t).slice(0,80)+". "+String(it.c||"")]),refs:INTS.map(i=>i[0]+": "+i[1]),pause:200},30000).catch(()=>null);
+    if(!r||!r.ready||!r.s)return false;
+    const votes=items.map(it=>{const a=r.s[String(it.k).slice(0,80)];if(!a)return null;
+      return{k:it.k,i:a.map((v,j)=>[INTS[j][0],v]).filter(x=>x[1]>=0.3).sort((x,y)=>y[1]-x[1]).slice(0,3).map(x=>x[0])}}).filter(Boolean);
+    if(votes.length)await fetch(AI_BASE+"/tagvotes",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({votes})}).catch(()=>{});
+    S.m.helped=(S.m.helped||0)+1;return true;
+  }finally{helpBusy=false}
+}
+if(NATIVE){
+  const h=$("#helpT");$("#helpLine").hidden=false;h.checked=helpOn();
+  h.addEventListener("change",()=>{try{localStorage.setItem(HELP_KEY,h.checked?"on":"off")}catch(e){}toast(h.checked?"Thanks! Sorting a few ideas now and then.":"Idea sorting off")});
+  setInterval(()=>{helpTag().catch(()=>{})},30000);
+}
 renderQuiz();
 if(!openShared())show(S.view||"start");
 runIntro();

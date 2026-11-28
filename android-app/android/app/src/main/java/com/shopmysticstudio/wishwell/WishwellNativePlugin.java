@@ -1,6 +1,11 @@
 package com.shopmysticstudio.wishwell;
 
 import android.content.Context;
+import android.net.ConnectivityManager;
+import android.os.BatteryManager;
+import android.os.Build;
+import android.os.PowerManager;
+import android.os.Process;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -366,5 +371,82 @@ public class WishwellNativePlugin extends Plugin {
         JSObject ret = new JSObject();
         ret.put("lists", out);
         call.resolve(ret);
+    }
+
+    /**
+     * What the phone's state allows for optional background work: battery saver, battery level and charging,
+     * how warm the phone is (Android 10 and up) and data saver. Nothing here leaves the phone.
+     */
+    @PluginMethod
+    public void deviceState(PluginCall call) {
+        JSObject r = new JSObject();
+        Context c = getContext();
+        try {
+            PowerManager pm = (PowerManager) c.getSystemService(Context.POWER_SERVICE);
+            r.put("saver", pm != null && pm.isPowerSaveMode());
+            r.put("thermal", pm != null && Build.VERSION.SDK_INT >= 29 ? pm.getCurrentThermalStatus() : 0);
+            BatteryManager bm = (BatteryManager) c.getSystemService(Context.BATTERY_SERVICE);
+            r.put("battery", bm != null ? bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) : -1);
+            r.put("charging", bm != null && bm.isCharging());
+            ConnectivityManager cm = (ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
+            r.put("dataSaver", cm != null && cm.getRestrictBackgroundStatus() == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED);
+            r.put("ok", true);
+        } catch (Throwable t) {
+            r.put("ok", false);
+        }
+        call.resolve(r);
+    }
+
+    /**
+     * Closeness of each item to each reference text, for the Help improve Wishwell sorting. Runs at background
+     * priority, one item at a time with a pause between them, so it never keeps a core busy.
+     * items: [[key, text], ...]; refs: [text, ...]; pause: milliseconds between items.
+     * Returns s: {key: [closeness to each ref]}.
+     */
+    @PluginMethod
+    public void sims(PluginCall call) {
+        final JSArray items = call.getArray("items", new JSArray());
+        final JSArray refs = call.getArray("refs", new JSArray());
+        final int pause = Math.max(0, Math.min(2000, call.getInt("pause", 200)));
+        work.execute(() -> {
+            JSObject ret = new JSObject();
+            int tid = Process.myTid();
+            int old = Process.getThreadPriority(tid);
+            try {
+                Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND);
+                loadCache();
+                if (emb() == null) {
+                    ret.put("ready", false);
+                    call.resolve(ret);
+                    return;
+                }
+                List<float[]> rv = new ArrayList<>();
+                for (int i = 0; i < refs.length(); i++) {
+                    float[] v = vec(refs.getString(i));
+                    rv.add(v);
+                    if (pause > 0) Thread.sleep(pause / 4);
+                }
+                JSObject s = new JSObject();
+                int n = Math.min(items.length(), 24);
+                for (int i = 0; i < n; i++) {
+                    if (pause > 0) Thread.sleep(pause);
+                    JSONArray it = items.getJSONArray(i);
+                    float[] v = vec(it.getString(1));
+                    if (v == null) continue;
+                    JSArray a = new JSArray();
+                    for (float[] r : rv) a.put(r == null ? 0 : Math.round(dot(v, r) * 1000) / 1000.0);
+                    s.put(it.getString(0), a);
+                }
+                saveCache();
+                ret.put("ready", true);
+                ret.put("s", s);
+                call.resolve(ret);
+            } catch (Throwable t) {
+                ret.put("ready", false);
+                call.resolve(ret);
+            } finally {
+                Process.setThreadPriority(old);
+            }
+        });
     }
 }
