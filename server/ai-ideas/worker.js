@@ -297,7 +297,18 @@ function repair(seg) {
     .replace(/,\s*([}\]])/g, "$1")
     .replace(/([{,]\s*)([A-Za-z_]+)\s*:/g, '$1"$2":');
 }
-const tryParse = seg => { try { return JSON.parse(seg); } catch (e) {} try { return JSON.parse(repair(seg)); } catch (e) {} return undefined; };
+// Quotes bare text values, as in {"title": silver necklace, "lo": 20}. Numbers, true, false and null stay as they are.
+function quoteBare(seg) {
+  return seg.replace(/("[A-Za-z_]+"\s*:\s*)(?=\S)(?!["\[{]|-?\d+(?:\.\d+)?\s*[,}\]]|true\b|false\b|null\b)([^\n{}\[\]]*?)(?=\s*(?:,\s*"[A-Za-z_]+"\s*:|[}\]]))/g,
+    (m, key, val) => key + JSON.stringify(val.trim()));
+}
+const tryParse = seg => {
+  try { return JSON.parse(seg); } catch (e) {}
+  const r = repair(seg);
+  try { return JSON.parse(r); } catch (e) {}
+  try { return JSON.parse(quoteBare(r)); } catch (e) {}
+  return undefined;
+};
 
 // Collects every idea object in the reply: one JSON array, several arrays, or loose objects.
 function findArray(text) {
@@ -1621,7 +1632,12 @@ export default {
     const input = { messages: buildMessages(q), max_tokens: 1200, temperature: 0.7 };
     // Each model call gets a time limit. When the main model is slow or its reply is unusable,
     // the backup model gets one try, so a round answers in under a minute.
-    const main = env.MODEL || DEFAULT_MODEL, backup = env.BACKUP_MODEL || BACKUP_MODEL;
+    let main = env.MODEL || DEFAULT_MODEL, backup = env.BACKUP_MODEL || BACKUP_MODEL;
+    // After the first round (they have seen, kept or cut ideas), the small model is enough and costs about
+    // a sixth as much. The big model is only asked when the small one gives nothing usable.
+    const laterRound = q.seen.length || q.kept.length || q.keptAi.length || q.cut.length;
+    const small = laterRound && backup && backup !== "off" && env.SMALL_AFTER_FIRST !== "off";
+    if (small) [main, backup] = [backup, main];
     const ask = async (model, ms) => {
       // Thinking models (GLM, Qwen, DeepSeek) are asked to answer directly; others get the plain request.
       if (!/glm|qwen|qwq|deepseek|kimi/i.test(model)) return await withTime(aiRun(env, "ideas", model, input), ms);
@@ -1636,7 +1652,7 @@ export default {
     const dg = { model: main, ms1: 0, ms2: 0, info1: "", info2: "" };
     let t0 = Date.now();
     try {
-      out = await ask(main, num(env.AI_TIMEOUT_MS, 20000));
+      out = await ask(main, small ? num(env.BACKUP_TIMEOUT_MS, 25000) : num(env.AI_TIMEOUT_MS, 20000));
       dg.info1 = describe(out).slice(0, 400);
       ideas = parseIdeas(out, q);
       if (!ideas.length) dg.info1 += " | raw " + ideas.raw + " dropped " + JSON.stringify(ideas.dropped) + " | " + modelText(out).replace(/\s+/g, " ").slice(0, 500);
@@ -1652,7 +1668,7 @@ export default {
     if (!ideas.length && backup && backup !== "off") {
       t0 = Date.now(); dg.model = main + " > " + backup;
       try {
-        out = await ask(backup, num(env.BACKUP_TIMEOUT_MS, 25000));
+        out = await ask(backup, small ? num(env.AI_TIMEOUT_MS, 20000) : num(env.BACKUP_TIMEOUT_MS, 25000));
         dg.info2 = describe(out).slice(0, 400);
         ideas = parseIdeas(out, q);
       } catch (e) {
