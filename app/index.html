@@ -2290,7 +2290,7 @@ if(NATIVE){
    nothing about the person or their lists). It stays smooth and light: background priority, 5 ideas per native
    call so a round's own scoring never waits more than about a second, a pause while a round loads, and it stops
    when the app is in the background, on battery saver or data saver, under 30% battery when not charging, or on
-   a warm phone. When the service has no work it waits 10 minutes before asking again. */
+   a warm phone. When the service has no work it rests for as long as the service says. */
 const HELP_KEY="wishwell-help-tag",HELP_BATCH=30,HELP_CHUNK=5,HELP_PAUSE=200;
 const helpOn=()=>{try{return localStorage.getItem(HELP_KEY)!=="off"}catch(e){return true}};
 let helpBusy=false,helpNext=0,helpErr=0;
@@ -2304,10 +2304,15 @@ async function helpBatch(){
   const st=await nat("deviceState",{},2000).catch(()=>null);
   if(!st||!st.ok||st.saver||st.dataSaver||st.thermal>=2||(st.battery>=0&&st.battery<30&&!st.charging))return helpLater(120000);
   let items=[];
-  try{const r=await helpPost("/tagwork",{});if(!r.ok)return helpLater(r.status===403||r.status===404?1800000:Math.min(1800000,60000*2**helpErr++));
-    const d=await r.json();items=(d&&Array.isArray(d.items)?d.items:[]).filter(it=>it&&it.k&&it.t).slice(0,HELP_BATCH)}
+  /* The service says how long to rest in "wait" (seconds): while there's work it is 0; with nothing left, a
+     pause for the day or sorting switched off it is hours. A 429 carries its own wait too. */
+  const waitMs=(d,dflt)=>{const w=+(d&&d.wait);return w>0?Math.min(w,172800)*1000:dflt};
+  let rest=600000;
+  try{const r=await helpPost("/tagwork",{n:HELP_BATCH});
+    if(!r.ok){const d=await r.json().catch(()=>null);return helpLater(r.status===429?waitMs(d,60000):r.status===403||r.status===404?1800000:Math.min(1800000,60000*2**helpErr++))}
+    const d=await r.json();items=(d&&Array.isArray(d.items)?d.items:[]).filter(it=>it&&it.k&&it.t).slice(0,HELP_BATCH);rest=waitMs(d,600000)}
   catch(e){return helpLater(Math.min(1800000,60000*2**helpErr++))}
-  if(!items.length)return helpLater(600000);
+  if(!items.length)return helpLater(rest);
   const refs=INTS.map(i=>i[0]+": "+i[1]),votes=[];
   for(let j=0;j<items.length;j+=HELP_CHUNK){
     while(busy&&helpGo())await helpWait(1000);
@@ -2319,7 +2324,7 @@ async function helpBatch(){
       votes.push({k:it.k,i:a.map((v,n)=>[INTS[n][0],v]).filter(x=>x[1]>=0.3).sort((x,y)=>y[1]-x[1]).slice(0,3).map(x=>x[0])})});
   }
   if(!votes.length)return false;
-  try{await helpPost("/tagvotes",{votes})}catch(e){}
+  try{const r=await helpPost("/tagvotes",{votes});if(r.status===429){const d=await r.json().catch(()=>null);helpLater(waitMs(d,60000))}}catch(e){}
   helpErr=0;S.m.helped=(S.m.helped||0)+votes.length;return true;
 }
 /* Runs batch after batch while the app is open and there is work; started on open and when the app comes back. */
