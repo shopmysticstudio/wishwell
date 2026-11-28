@@ -1394,7 +1394,9 @@ const TOPIC_MAP=[[/\b(pasta|italian|ravioli|lasagn\w*|gnocchi|risotto)\b/,["food
  [/\b(coffee|espresso|latte)\b/,["coffee lover"]],[/\b(camp\w*|hik(e|es|ing|er)|outdoors?|nature)\b/,["outdoorsy","outdoors"]],[/\b(gamer|gaming|video games?)\b/,["gamer"]],
  [/\b(dogs?|cats?|puppy|kitten|pets?)\b/,["pet owner","pets"]],[/\b(artist|drawing|draws|painting|paints|sketch\w*)\b/,["artist"]],[/\b(space|astronom\w*|stars|planets|nasa)\b/,["space fan"]],
  [/\b(gym|running|runner|yoga|fitness|workouts?)\b/,["fitness"]],[/\b(puzzles?)\b/,["puzzles"]],[/\b(wooden|wood toys?|montessori|waldorf)\b/,["wooden"]],[/\b(dolls?)\b/,["doll"]],
- [/\b(blankets?|knit\w*)\b/,["blanket"]],[/\b(mud kitchen|sandbox|water table)\b/,["outdoors","kitchen"]],[/\b(music|songs?|sing\w*|piano|guitar)\b/,["music"]]];
+ [/\b(blankets?|knit\w*)\b/,["blanket"]],[/\b(mud kitchen|sandbox|water table)\b/,["outdoors","kitchen"]],[/\b(music|songs?|sing\w*|piano|guitar)\b/,["music"]],
+ [/\b(pok[eé]mon|trading cards?|tcg|card collect\w*)\b/,["gamer","trading","card"]],[/\b(frogs?|toads?)\b/,["frog"]],[/\b(cand(y|ies)|gumm(y|ies)|sour|sweets|chocolate)\b/,["candy"]],
+ [/\b(nightmare before christmas|spooky|goth\w*|halloween|tim burton)\b/,["spooky","gothic"]]];
 const NOTECH_RE=/\b(no (tech|screens?|electronics)|screen[- ]free|unplugged|low[- ]tech|montessori|waldorf)\b/;
 const topicsNow=()=>{const d=detailTopics();try{if(window.WWSmart&&WWSmart.topics)WWSmart.topics().forEach(w=>{if(!d.want.includes(w)&&d.want.length<12)d.want.push(w)})}catch(e){}return d};
 function detailTopics(){const tx=String(S.notes||"").toLowerCase();const want=new Set();TOPIC_MAP.forEach(([re,w])=>{if(re.test(tx))w.forEach(x=>want.add(x))});
