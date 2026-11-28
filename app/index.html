@@ -1622,13 +1622,28 @@ function cleanNote(t){
   for(const a in SYN)s=s.split(" "+a+" ").join(" "+SYN[a]+" ");
   return s.split(" ").map(w=>fixWord(TYPO[w]||w)).join(" ").trim();
 }
+/* Details read in clauses: "doesn't like cooking or puzzles" never counts as liking them. Those clauses
+   become interests to avoid, and a comma list after "doesn't like" stays negative until a clause says
+   likes, loves or enjoys again. Everything here stays on the phone. */
+const NEG_RE=/\b(doesn'?t|does not|don'?t|do not|didn'?t|isn'?t|not (into|a fan|big on)|hates?|dislikes?|can'?t stand|never)\b/,POS_RE=/\b(likes?|loves?|enjoys?|into|obsessed|fan of)\b/;
+const AVOID_MAP=[["Cooking",/\b(cook\w*|bak(e|es|ing)|kitchen)\b/],["Puzzles",/\bpuzzles?\b/],["Crafts",/\b(crafts?|knit\w*|sewing|diy)\b/],["Art",/\b(arts?|drawing|painting)\b/],
+ ["Books",/\b(books?|reading)\b/],["Gaming",/\b(gaming|video games?)\b/],["Music",/\bmusic\b/],["Sports",/\bsports\b/],["Outdoors",/\b(outdoors|camping|hiking)\b/],["Tech",/\b(tech|gadgets?)\b/],
+ ["Travel",/\btravel\w*\b/],["Movies and shows",/\b(movies|tv)\b/],["Coffee and tea",/\b(coffee|tea)\b/],["Beauty",/\b(makeup|beauty)\b/],["Jewelry",/\bjewelry\b/],["Style",/\b(clothes|fashion)\b/]];
+function noteClauses(){
+  const tx=String(S.notes||"").toLowerCase().replace(/[\u2018\u2019]/g,"'");const pos=[],neg=[],avoid=new Set();
+  tx.split(/[.;!?\n]|\bbut\b/).forEach(sent=>{let no=false;sent.split(",").forEach(c=>{c=c.trim();if(!c)return;
+    if(NEG_RE.test(c))no=true;else if(POS_RE.test(c))no=false;
+    if(no){neg.push(c);AVOID_MAP.forEach(([n,re])=>{if(re.test(c))avoid.add(n)})}else pos.push(c)})});
+  return{pos:pos.join(", "),neg,avoid:[...avoid].filter(a=>!S.ints.includes(a))};
+}
+const AVOID_SETS=()=>noteClauses().avoid.map(n=>{const f=INTS.find(x=>x[0]===n);return f?new Set(f[1].split(" ").map(stem)):null}).filter(Boolean);
 function signals(){
   const sig=[];const add=(key,w,t,note,strong)=>sig.push({key,w,note,strong:!!(note||strong),set:new Set(t.split(" ").map(stem))});
   const fromQuiz=new Set(PAIRS.flatMap(p=>picks(p).map(o=>CAT2INT[o[3]]||"")));
   S.ints.forEach(n=>{const f=INTS.find(x=>x[0]===n);if(f)add(n,2,f[1],0,!fromQuiz.has(n))});
   PAIRS.forEach(p=>picks(p).forEach(o=>add(CAT2INT[o[3]]||o[1],3,o[2])));
-  const cn=S.notes.trim()?cleanNote(S.notes):"";
-  const nt=" "+S.notes.toLowerCase()+" "+cn+" ";
+  const pn=noteClauses().pos,cn=pn.trim()?cleanNote(pn):"";
+  const nt=" "+pn+" "+cn+" ";
   NOTE_MAP.forEach(([re,t],i)=>{if(re.test(nt))add("note"+i,6,t,1)});
   [...new Set(nt.split(/[^a-z0-9]+/))].filter(x=>x.length>2&&!STOP.has(x)&&!NOTE_MAP.some(([re])=>re.test(" "+x+" "))).forEach(x=>add("word:"+stem(x),4,x,1));
   return sig;
@@ -1726,6 +1741,7 @@ function bankIdeas(n){
   const keptNiche=S.items.some(i=>i.status==="kept"&&NICHE_RE.test((i.title+" "+(i.search||"")).toLowerCase()));
   const SB={Practical:["Making","Food","Sports","Tech"],"Wow factor":["Tech","Experiences"],Cozy:["Room","Food","Books"],"Surprise me":["Experiences","Other","Art"]}[S.style]||[];
   const P=tasteProfile();const learn=Math.min(1,P.n/3);
+  const avoidS=AVOID_SETS();
   let noteHit=false;const foodOk=S.ints.includes("Cooking")||S.ints.includes("Coffee and tea");
   const scored=pool.map(b=>{const iw=ideaWords(b);const hit=new Map();let note=false;
     let strong=false,light=false;
@@ -1738,6 +1754,7 @@ function bankIdeas(n){
     const gen=isGen(b),niche=isNiche(b);let gate=0;
     let held=false;
     s+=ageFit(b);
+    if(avoidS.some(a=>{for(const x of iw)if(a.has(x))return true;return false}))s-=10;
     // Meaning score from the phone's embedder: closeness to likes, minus closeness to a cut idea. A clear match counts as a real interest.
     if(EMB){const e=EMB.get(b[0].toLowerCase());if(e){s+=18*e[0];if(e[0]>=0.2)strong=true;if(e[1]>0.55)s-=12*(e[1]-0.55);if(e[2]>=0.7)s-=80}}
     const custom=CUSTOM_RE.test(b[0]);
@@ -2157,10 +2174,10 @@ async function embScore(){
   EMB=null;if(!NATIVE)return;
   const pos=[],top=S.kept.slice(0,3);
   S.ints.forEach(n=>pos.push([n,0.7]));tasteTags().forEach(t=>pos.push([t,0.5]));
-  const nt=S.notes.trim();if(nt){pos.push([nt.slice(0,300),1]);nt.split(/[,;.\n]+| and /).map(x=>cleanNote(x)).filter(x=>x.length>2).slice(0,8).forEach(x=>pos.push([x.slice(0,80),1]))}
+  const nc=noteClauses(),nt=nc.pos.trim();if(nt){pos.push([nt.slice(0,300),1]);nt.split(/[,;.\n]+| and /).map(x=>cleanNote(x)).filter(x=>x.length>2).slice(0,8).forEach(x=>pos.push([x.slice(0,80),1]))}
   S.items.filter(i=>i.status==="kept").slice(-20).forEach(i=>pos.push([i.title,top.includes(i.id)?1:0.8]));
   S.items.filter(i=>i.status==="have").slice(-10).forEach(i=>pos.push([i.title,0.4]));
-  const neg=S.items.filter(i=>i.status==="cut").slice(-20).map(i=>i.title);
+  const neg=S.items.filter(i=>i.status==="cut").slice(-20).map(i=>i.title).concat(nc.neg.map(c=>cleanNote(c.replace(NEG_RE,""))).filter(x=>x.length>2).slice(0,6));
   const own=ownedTitles();
   if(!pos.length)return;
   const seen=new Set(S.items.map(i=>i.title.toLowerCase()));

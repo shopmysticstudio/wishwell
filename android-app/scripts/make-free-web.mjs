@@ -97,6 +97,18 @@ for (const bad of [/gumroad/i, /\bbuy\b/i, /\bpurchas/i, /\bwebsite\b/i, /\bchec
 mkdirSync(join(out, "map"), { recursive: true });
 writeFileSync(join(out, "map", "index.html"), map);
 
+// The shared idea list ships inside the app (map/pool.json), saved from the AI service's /map at build time by
+// CI (scripts/fetch-pool.mjs). The map uses it when the service can't answer. Builds without it still work.
+const poolFile = join(root, "pool", "pool.json");
+if (existsSync(poolFile)) {
+  const d = JSON.parse(readFileSync(poolFile, "utf8"));
+  if (!Array.isArray(d.pool) || !d.pool.length || typeof d.f !== "object") throw new Error("Free app build: pool/pool.json has no ideas.");
+  const txt = JSON.stringify({ v: d.v || "", pool: d.pool, f: d.f });
+  if (/https?:\/\//i.test(txt)) throw new Error("Free app build: pool/pool.json has a link in it.");
+  writeFileSync(join(out, "map", "pool.json"), txt);
+  console.log(`Idea list inside the app: ${d.pool.length} ideas, ${Object.keys(d.f).length} with AI scores.`);
+} else console.log("No pool/pool.json: the map will read the idea list from the AI service only.");
+
 // Fonts (SIL Open Font License), copied from the @fontsource packages.
 const fontDir = join(out, "fonts");
 mkdirSync(fontDir, { recursive: true });

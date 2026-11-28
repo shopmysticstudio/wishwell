@@ -49,6 +49,9 @@ jobs:
           echo "code=$(jq -r .code release/version.json)" >> "$GITHUB_OUTPUT"
           echo "name=$(jq -r .name release/version.json)" >> "$GITHUB_OUTPUT"
 
+      - name: Save the shared idea list to ship inside the app
+        run: node scripts/fetch-pool.mjs
+
       - name: Make the free app files and copy them into Android
         run: npm run sync
 

@@ -483,14 +483,38 @@ function frame(t) {
 }
 requestAnimationFrame(frame);
 
+/* The shared idea list and its AI scores. The app keeps a copy on the phone and asks the AI service for a
+   fresh one at most once a day (sending the version it has, so an unchanged list costs nothing). When the
+   service can't answer, it uses the phone's copy, then the copy that ships inside the app (pool.json). */
+const PKEY = "wishwell-map-pool-v1", DAY = 864e5;
+const goodPool = d => !!(d && Array.isArray(d.pool) && d.pool.length && d.f && typeof d.f === "object");
+async function poolData() {
+  let c = null;
+  try { c = JSON.parse(localStorage.getItem(PKEY) || "null"); } catch (e) {}
+  const have = c && goodPool(c.d);
+  if (have && Date.now() - c.at < DAY && c.at <= Date.now()) return c.d;
+  const keep = (d, v) => { try { localStorage.setItem(PKEY, JSON.stringify({ at: Date.now(), v: v || "", d })); } catch (e) {} };
+  try {
+    const d = await post("/map", have && c.v ? { v: c.v } : {});
+    if (d && d.same && have) { keep(c.d, c.v); return c.d; }
+    if (goodPool(d)) { keep({ pool: d.pool, f: d.f }, d.v); return d; }
+  } catch (e) {}
+  if (have) return c.d;
+  try {
+    const r = await fetch("pool.json", { cache: "no-cache" });
+    if (r.ok) { const d = await r.json(); if (goodPool(d)) return d; }
+  } catch (e) {}
+  return null;
+}
+
 /* Load: starter ideas from the app page, plus AI ideas and saved scores from the AI service when it answers. */
 async function load() {
   const status = $("#status");
   const html = await (await fetch("../index.html", { cache: "no-cache" })).text();
   const m = html.match(/const BANK=\[\n([\s\S]*?)\n\];/);
   const bank = m ? JSON.parse("[" + m[1].replace(/,\s*$/, "") + "]") : [];
-  let data = { pool: [], f: {} };
-  try { data = await post("/map"); } catch (e) { status.textContent = "Showing ideas with rough scores."; }
+  let data = await poolData();
+  if (!data) { data = { pool: [], f: {} }; status.textContent = "Showing ideas with rough scores."; }
   const all = new Map();
   for (const b of bank) { const k = key(b[0]); if (!all.has(k)) all.set(k, { k, t: nice(b[0]), c: b[1], lo: b[2], hi: b[3], tags: b[4], src: "starter" }); }
   for (const p of data.pool) { if (!all.has(p.k)) all.set(p.k, { k: p.k, t: nice(p.t), c: COLORS[p.c] ? p.c : "Other", lo: p.lo, hi: p.hi, ints: p.ints, src: "ai" }); }
