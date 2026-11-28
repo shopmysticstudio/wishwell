@@ -1162,10 +1162,127 @@ function cleanDeck(raw) {
   return out;
 }
 
+/* ---------- trusted laptop node (/node/*) ----------
+   Leo's own laptop runs a local model and helps with the same work queues the nightly leftover-AI jobs use:
+   gift map scores for ideas that have none (idea_factors) and pool ideas for words phones reported as
+   unmatched (finding_gaps -> gap_ideas). Whoever does a piece first wins; the cloud jobs skip what is done.
+   Needs the Secret NODE_TOKEN (32+ characters) sent as "Authorization: Bearer <token>"; without it every
+   /node path answers not_found. No browser origin, no beta code, no user data in or out. New ideas go
+   through the same checks as AI ideas (parseIdeas: brand filter, categories, prices, generic kinds) plus
+   a 13+ word filter and dedupe against the pool. {"dry": true} checks and writes nothing. */
+const NODE_BAD = /\b(alcohol\w*|wine|wines|beer|beers|whiskey|whisky|bourbon|vodka|tequila|rum|gin|liquor|cocktail\w*|brew(ing)? kit|vape\w*|vaping|e cig\w*|cigar\w*|cigarette\w*|tobacco|hookah|nicotine|cbd|thc|cannabis|marijuana|weed|kratom|gun|guns|firearm\w*|rifle\w*|pistol\w*|ammo|ammunition|crossbow\w*|switchblade\w*|brass knuckles|taser\w*|lingerie|sex\w*|erotic\w*|adult toy\w*|casino\w*|gambling|lottery|poker chips)\b/i;
+const NODE_MAX_BODY = 60000;
+const nodeTerm = t => { t = String(t || "").toLowerCase().replace(/[^a-z ]+/g, " ").replace(/\s+/g, " ").trim(); return /^[a-z][a-z ]{2,29}$/.test(t) && !brandRe.test(t) ? t : ""; };
+async function nodeAuth(request, env) {
+  const tok = String(env.NODE_TOKEN || "");
+  if (tok.length < 32 || String(env.NODE || "on") === "off") return false;
+  const got = String(request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+  return (await sha("wishwell-node:" + got)) === (await sha("wishwell-node:" + tok));
+}
+async function nodeCount(db, what, add) {
+  const k = "node:" + what + ":" + today(), exp = Math.floor(Date.now() / 1000) + 3 * 86400;
+  if (add) await db.prepare("INSERT INTO ai_use (k, n, exp) VALUES (?1, ?2, ?3) ON CONFLICT(k) DO UPDATE SET n = n + ?2").bind(k, add, exp).run();
+  const r = await db.prepare("SELECT n FROM ai_use WHERE k = ?1").bind(k).first();
+  return (r && r.n) || 0;
+}
+// What the laptop can do now: ideas with no gift map scores, unfilled gap words, pool size per category,
+// and every pool title so it can avoid repeats before it sends anything.
+async function nodeWork(db, raw, env) {
+  const wantMap = Math.min(intIn(raw && raw.map, 0, 200) ?? 50, 200), wantGaps = Math.min(intIn(raw && raw.gaps, 0, 50) ?? 10, 50);
+  const map = ((await db.prepare("SELECT i.title AS t, i.category AS c FROM ideas i LEFT JOIN idea_factors f ON f.key = i.key WHERE i.shown > 0 AND f.key IS NULL ORDER BY i.shown DESC LIMIT ?1").bind(wantMap).all()).results || [])
+    .concat(((await db.prepare("SELECT g.title AS t, g.category AS c FROM gap_ideas g LEFT JOIN idea_factors f ON f.key = g.key WHERE f.key IS NULL LIMIT ?1").bind(wantMap).all()).results || []))
+    .filter(r => !brandRe.test(r.t)).slice(0, wantMap);
+  const gaps = ((await db.prepare("SELECT term, n FROM finding_gaps WHERE filled_day = '' ORDER BY n DESC, last_day DESC LIMIT ?1").bind(wantGaps).all()).results || []);
+  const titles = ((await db.prepare("SELECT title, category FROM ideas WHERE shown > 0 UNION SELECT title, category FROM gap_ideas").all()).results || []);
+  const cats = {}; for (const c of CATS) cats[c] = 0;
+  for (const r of titles) cats[r.category] = (cats[r.category] || 0) + 1;
+  return { map, gaps, cats, titles: titles.map(r => r.title).slice(0, 4000), categories: CATS, interests: INTERESTS,
+    left: { ideas: Math.max(0, num(env.NODE_DAILY_IDEAS, 3000) - await nodeCount(db, "ideas", 0)), factors: Math.max(0, num(env.NODE_DAILY_FACTORS, 5000) - await nodeCount(db, "factors", 0)) } };
+}
+// Gift map scores from the laptop, same shape as the cloud model's: {"t", "c", "kid", "teen", "adult",
+// "hands", "social", "lasting", "outdoor", "skill", "ints"}. Only for ideas already in the pool.
+async function nodeFactors(db, raw, env) {
+  const items = (Array.isArray(raw && raw.items) ? raw.items : []).slice(0, 200);
+  const model = "node:" + clean(raw && raw.model, 40).toLowerCase().replace(/[^a-z0-9.:_-]/g, "");
+  const keys = items.map(it => ideaKey(clean(it && it.t, 60)));
+  const known = new Set();
+  for (let i = 0; i < keys.length; i += 50) {
+    const part = keys.slice(i, i + 50).filter(Boolean); if (!part.length) continue;
+    const qs = part.map((_, j) => "?" + (j + 1)).join(",");
+    for (const t of ["ideas", "gap_ideas"]) for (const r of ((await db.prepare(`SELECT key FROM ${t} WHERE key IN (${qs})`).bind(...part).all()).results || [])) known.add(r.key);
+  }
+  const out = [], seen = new Set();
+  items.forEach((it, i) => {
+    const key = keys[i];
+    if (!key || !known.has(key) || seen.has(key)) return;
+    seen.add(key);
+    const [one] = parseFactors(JSON.stringify([{ ...it, i: 0 }]), [{ t: clean(it.t, 60), c: CATS.includes(it.c) ? it.c : "Other", key }]);
+    if (one) out.push(one);
+  });
+  const left = num(env.NODE_DAILY_FACTORS, 5000) - await nodeCount(db, "factors", 0);
+  const use = out.slice(0, Math.max(0, left));
+  if (!raw.dry && use.length) {
+    await runAll(db, use.map(it => db.prepare("INSERT OR IGNORE INTO idea_factors (key, title, category, f, model, day) VALUES (?1, ?2, ?3, ?4, ?5, ?6)").bind(it.key, it.t, it.c, JSON.stringify(it.f), model, today())));
+    await nodeCount(db, "factors", use.length);
+  }
+  return { saved: raw.dry ? 0 : use.length, ok: use.length, skipped: items.length - use.length, dry: !!raw.dry };
+}
+// New pool ideas from the laptop: for a gap word ("gap"), to top up a thin category ("fill"), or from a
+// request Leo typed in its console ("console").
+async function nodeIdeas(db, raw, env) {
+  const term = nodeTerm(raw && raw.term), src = ["gap", "fill"].includes(raw && raw.source) ? raw.source : "console";
+  if (!term) return [{ error: "bad_term" }, 400];
+  const list = (Array.isArray(raw.ideas) ? raw.ideas : []).slice(0, 60);
+  const ideas = parseIdeas(JSON.stringify(list), { n: 60, beta: false, notes: "", quiz: [], ints: [], seen: [], cut: [], kept: [], top: [], budget: "any" });
+  const dropped = { ...ideas.dropped, adult: 0, repeat: 0, price: 0, short: 0 };
+  const keys = ideas.map(i => ideaKey(i.title));
+  const have = new Set(), haveWords = new Map();
+  for (const t of ["ideas", "gap_ideas"]) for (const r of ((await db.prepare(`SELECT key, title FROM ${t}`).all()).results || [])) {
+    have.add(r.key); haveWords.set([...titleWords(r.title)].sort().join(" "), r.title);
+  }
+  const ok = [], similar = [];
+  ideas.forEach((i, n) => {
+    const words = [...titleWords(i.title)].sort().join(" ");
+    if (NODE_BAD.test(i.title) || NODE_BAD.test(i.why) || NODE_BAD.test(i.search)) { dropped.adult++; return; }
+    if (have.has(keys[n]) || (words && haveWords.has(words))) { dropped.repeat++; similar.push([i.title, haveWords.get(words) || i.title]); return; }
+    if (!(i.hi > 0) || i.hi > 2000) { dropped.price++; return; }
+    if (titleWords(i.title).size < 1 || i.why.length < 3) { dropped.short++; return; }
+    have.add(keys[n]); if (words) haveWords.set(words, i.title);
+    ok.push(i);
+  });
+  const left = num(env.NODE_DAILY_IDEAS, 3000) - await nodeCount(db, "ideas", 0);
+  const use = ok.slice(0, Math.max(0, left));
+  if (!raw.dry && use.length) {
+    const day = today();
+    const withSrc = () => runAll(db, use.map(i => db.prepare("INSERT OR IGNORE INTO gap_ideas (key, term, title, category, lo, hi, why, day, src) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)").bind(ideaKey(i.title), term, i.title, i.category, i.lo, i.hi, i.why, day, "node:" + src)));
+    // Before migration 0014 gap_ideas has no src column.
+    await withSrc().catch(() => runAll(db, use.map(i => db.prepare("INSERT OR IGNORE INTO gap_ideas (key, term, title, category, lo, hi, why, day) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)").bind(ideaKey(i.title), term, i.title, i.category, i.lo, i.hi, i.why, day))));
+    if (src === "gap" && use.length >= 3) await db.prepare("UPDATE finding_gaps SET filled_day = ?2 WHERE term = ?1 AND filled_day = ''").bind(term, day).run();
+    await nodeCount(db, "ideas", use.length);
+    POOL_CACHE = null;
+  }
+  return [{ saved: raw.dry ? 0 : use.length, ok: use.map(i => ({ title: i.title, category: i.category, lo: i.lo, hi: i.hi, why: i.why })), dropped, similar: similar.slice(0, 20), over_limit: ok.length - use.length, dry: !!raw.dry }, 200];
+}
+async function nodeHandle(request, env, path) {
+  const out = (body, status) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+  if (!await nodeAuth(request, env)) return out({ error: "not_found" }, 404);
+  if (!env.DB) return out({ error: "not_set_up" }, 503);
+  if (request.method !== "POST") return out({ error: "use_post" }, 405);
+  let raw;
+  try { const text = await request.text(); if (text.length > NODE_MAX_BODY) return out({ error: "too_large" }, 413); raw = JSON.parse(text || "{}"); }
+  catch (e) { return out({ error: "bad_json" }, 400); }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out({ error: "bad_json" }, 400);
+  if (path === "/node/hello") return out({ ok: true, day: today() }, 200);
+  if (path === "/node/work") return out(await nodeWork(env.DB, raw, env), 200);
+  if (path === "/node/factors") return out(await nodeFactors(env.DB, raw, env), 200);
+  if (path === "/node/ideas") { const [b, s] = await nodeIdeas(env.DB, raw, env); return out(b, s); }
+  return out({ error: "not_found" }, 404);
+}
+
 /* ---------- handler ---------- */
 export default {
   // For tests only; not used by Cloudflare.
-  _test: { rankPool, poolList, findingStatements, gapFill, mapFill, aiLeft, gapTerm, cleanDeck, wildCount, catCap, properNames, mapItems, mapMessages, parseFactors, mapList, MAP_TABLE, cleanLog, logStatements, crowdCategories, closeness, cleanCode, listCodes, cleanHit, crowdHints, genericKind, readPayload, buildMessages, parseIdeas, poolRecord, poolStatements, signalStatements, ideaKey, network, reserve, windows, parsePhoto, photoMessages },
+  _test: { nodeTerm, NODE_BAD, rankPool, poolList, findingStatements, gapFill, mapFill, aiLeft, gapTerm, cleanDeck, wildCount, catCap, properNames, mapItems, mapMessages, parseFactors, mapList, MAP_TABLE, cleanLog, logStatements, crowdCategories, closeness, cleanCode, listCodes, cleanHit, crowdHints, genericKind, readPayload, buildMessages, parseIdeas, poolRecord, poolStatements, signalStatements, ideaKey, network, reserve, windows, parsePhoto, photoMessages },
 
   async scheduled(event, env, ctx) {
     ctx.waitUntil(gapFill(env).catch(() => {}).then(() => mapFill(env)).catch(() => {}));
@@ -1192,6 +1309,8 @@ export default {
     });
     const later = p => { if (ctx && ctx.waitUntil) ctx.waitUntil(p.catch(() => {})); else p.catch(() => {}); };
 
+    // Trusted laptop node: its own token, no browser origin (see nodeHandle).
+    { const np = new URL(request.url).pathname.replace(/\/+$/, ""); if (np.startsWith("/node/")) return nodeHandle(request, env, np); }
     if (!okOrigin) return reply({ error: "origin_not_allowed" }, 403);
     const path0 = new URL(request.url).pathname.replace(/\/+$/, "") || "/";
     // Short names for the page counter and the round log: some content blockers drop any request to a path
