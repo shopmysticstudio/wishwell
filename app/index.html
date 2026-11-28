@@ -68,7 +68,7 @@ textarea{min-height:84px;resize:vertical}
 @keyframes tmIn{from{opacity:0}}
 .bfrow{display:flex;gap:8px}.bfrow .btn{flex:1}
 .sharepop{position:fixed;left:12px;right:12px;bottom:12px;z-index:45;max-width:560px;margin:0 auto;background:var(--bg);color:var(--ink);border:2px solid var(--ink);border-radius:14px;padding:12px 14px;box-shadow:0 6px 20px rgba(0,0,0,.25);font-size:14px;line-height:1.4;animation:spIn .25s ease-out}
-.sharepop p{margin:0 0 10px}.sharepop .sprow{display:flex;gap:8px}.sharepop .sprow .btn{flex:1;padding:10px;font-size:15px;min-height:40px}
+.sharepop p{margin:0 0 10px}.sharepop .sprow{display:flex;gap:8px;flex-wrap:wrap}.sharepop .sprow .btn{flex:1;padding:10px;font-size:15px;min-height:40px}
 @keyframes spIn{from{opacity:0}to{opacity:1}}
 .btn:disabled{opacity:.55;cursor:wait}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
@@ -982,7 +982,7 @@ function logSend(body){if(!LOG_URL)return Promise.resolve(false);const u=LOG_URL
   return fetch(u,{method:"POST",body:b,keepalive:b.length<60000,headers:{"content-type":"text/plain"}}).then(r=>r.ok)
     .catch(()=>{try{return !!(navigator.sendBeacon&&navigator.sendBeacon(u,new Blob([b],{type:"text/plain"})))}catch(e){return false}})}catch(e){return Promise.resolve(false)}}
 const logCtx=()=>({fw:S.forWho,age:S.age,lean:S.lean,style:S.style,budget:S.budget,ints:S.ints,quiz:Object.keys(S.quiz).filter(id=>PAIRS.some(p=>p.id===id)).map(id=>id+"="+S.quiz[id]),det:!!String(S.notes||"").trim()});
-const logSrc=i=>i.like?"rec":i.src==="AI pick"?"ai":"starter";
+const logSrc=i=>i.like?"rec":i.pool?"pool":i.src==="AI pick"?"ai":"starter";
 /* Ideas whose title shares a word with a name or a capitalized word from Details are never logged. */
 const logNames=()=>{const w=new Set(),words=t=>String(t||"").split(/\s+/).forEach(x=>{x=x.toLowerCase().replace(/[^a-z]/g,"");if(x.length>1)w.add(x)});
   String(S.notes||"").replace(/\b[A-Z][a-z]{2,}\b/g,m=>{w.add(m.toLowerCase());return m});words(S.name);((S.g&&S.g.people)||[]).forEach(p=>words(p&&typeof p==="object"?p.name:p));return w};
@@ -1048,9 +1048,24 @@ async function shareTap(btn){if(!LOG_URL)logOptIn();if(btn){btn.disabled=true;bt
 $("#bfAgain").addEventListener("click",()=>shareTap($("#bfAgain")));
 /* Shown once per device: a small privacy notice. Anonymous page counts and the pick log are on by default
    (US site); No thanks turns both off, and the switch on the Share tab changes it later. */
+/* With sharing off, ask again once per visit to turn it back on, until they tap Don't show again. */
+function askAgain(){
+  let never=false,asked=false;try{never=localStorage.getItem("wishwell-share-nag")==="never";asked=sessionStorage.getItem("ww-share-asked")==="1"}catch(e){}
+  if(never||asked)return;
+  const d=document.createElement("div");d.className="sharepop";d.setAttribute("role","region");d.setAttribute("aria-label","Turn on sharing");
+  d.innerHTML=`<p><b>Help make the ideas better?</b> Sharing is off on this device. Turn it on to let Wishwell count visits, quiz answers and the ideas you keep or cut, anonymously. No name, email, Details box or cookies. <a href="../privacy/">Learn more</a></p>
+<div class="sprow"><button type="button" class="btn primary" data-sp="yes">Turn on sharing</button><button type="button" class="btn" data-sp="later">Not now</button><button type="button" class="btn quiet" data-sp="never">Don't show again</button></div>`;
+  d.addEventListener("click",e=>{const b=e.target.closest("[data-sp]");if(!b)return;d.remove();const v=b.dataset.sp;
+    if(v==="yes"){logOptIn();toast("Sharing is on. Thanks!")}
+    else if(v==="never"){try{localStorage.setItem("wishwell-share-nag","never")}catch(x){}toast("Got it. We won't ask again.")}});
+  try{sessionStorage.setItem("ww-share-asked","1")}catch(e){}
+  document.body.appendChild(d);
+}
 function askShare(){
-  if(!LOG_BASE||LOGOK||FAM||document.querySelector(".sharepop"))return;
+  if(!LOG_BASE||FAM||document.querySelector(".sharepop"))return;
+  if(LOGOK==="yes")return;
   if(!S.ageOk||S.u13||document.querySelector(".unwrap:not([hidden]):not(.gone),.thinkmap,.bfask")){setTimeout(askShare,2500);return}
+  if(LOGOK==="no")return askAgain();
   const d=document.createElement("div");d.className="sharepop";d.setAttribute("role","region");d.setAttribute("aria-label","Privacy notice");
   d.innerHTML=`<p><b>Privacy:</b> Wishwell counts visits, quiz answers and the gift ideas you keep or cut, anonymously, to make its ideas better. No name, email, Details box or cookies. <a href="../privacy/">Learn more</a></p>
 <div class="sprow"><button type="button" class="btn primary" data-sp="yes">OK</button><button type="button" class="btn" data-sp="no">No thanks</button></div>`;
@@ -1364,6 +1379,21 @@ function thinkShow(tm,ideas,hold){
 }
 /* ?thinkdemo=1 on the beta replays the map with the last 8 AI ideas, with no AI round, to check how it looks. */
 if(THINKMAP&&/[?&]thinkdemo=1/.test(location.search))setTimeout(async()=>{const tm=thinkOpen();await new Promise(r=>setTimeout(r,4000));await thinkShow(tm,S.items.filter(i=>i.src==="AI pick").slice(-8),true)},1500);
+/* When AI ideas can't run, ask the AI service (no AI used) for saved ideas that people kept, matched to the
+   quiz, before falling back to the built-in starter list. Sends what the slow-phone ranking sends: age, lean,
+   interests, quiz picks, budget and the titles already seen, kept or cut. Never the Details box. */
+async function poolIdeas(n){
+  if(!AI_ON||n<1)return 0;
+  const kept=S.kept.map(byId).filter(i=>i&&!i.mine).map(i=>i.title),cut=S.items.filter(i=>i.status==="cut").map(i=>i.title);
+  const ac=window.AbortController?new AbortController():null,tm=setTimeout(()=>ac&&ac.abort(),5000);
+  let d;try{const r=await fetch(String(CFG.aiUrl).trim().replace(/\/+$/,"")+"/rank",{method:"POST",headers:aiHeaders(false),signal:ac?ac.signal:undefined,
+    body:JSON.stringify({n,age:S.age||"",lean:S.lean||"",ints:S.ints,quiz:PAIRS.flatMap(p=>picks(p).map(o=>o[2])),budget:S.budget,kept,top:kept.slice(0,3),cut,seen:[...S.items.map(i=>i.title),...S.have].slice(-120)})});
+    if(!r.ok)return 0;d=await r.json()}catch(e){return 0}finally{clearTimeout(tm)}
+  const have=new Set([...S.items.map(i=>i.title.toLowerCase()),...S.have.map(h=>String(h).toLowerCase())]);let c=0;
+  (d&&Array.isArray(d.ideas)?d.ideas:[]).forEach(o=>{if(c>=n||!o||!o.title||have.has(String(o.title).toLowerCase()))return;have.add(String(o.title).toLowerCase());
+    const it=addItem({title:o.title,cat:o.category,lo:o.lo,hi:o.hi,why:"Fits your picks, and people like you kept it",src:"Starter idea"});it.pool=1;c++});
+  return c;
+}
 async function getIdeas(){
   if(busy)return;busy=true;S.round=(S.round||0)+1;const mb=$("#moreBtn");mb.disabled=true;
   const msg=$("#msg");msg.innerHTML="";let got=0;
@@ -1385,9 +1415,12 @@ async function getIdeas(){
       if(c==="not_granted")sample=null}
     await thinkShow(tm,got?S.items.filter(i=>i.round===S.round&&i.src==="AI pick"):[]);
   }
+  let fill=0;if(got<4){try{fill=await poolIdeas(8-got);got+=fill}catch(e){}}
   if(got<4){const b=bankIdeas(8-got);got+=b;if(!got)msg.innerHTML=`<p class="note">You've seen every starter idea for these interests. Add more details on the Start page.</p>`}
   if(got&&!msg.querySelector(".err"))msg.innerHTML=!sample&&bankIdeas.noteMiss?`<p class="note">None of the starter ideas matched the words in Details, so these come from the quiz. Words like puzzles, camping or coffee match best.</p>`:"";
   if(note)msg.innerHTML=`<p class="note">${note}</p>`;
+  /* when saved, matched ideas filled the round, these aren't starter ideas */
+  if(fill>=4){const e=msg.querySelector(".note");if(e)e.innerHTML=e.innerHTML.replace("Showing starter ideas instead","Showing matched ideas instead").replace(/These are starter ideas/g,"These are matched ideas").replace(/so these are starter ideas/g,"so these are matched ideas")}
   logRound();setAi();busy=false;mb.disabled=false;mb.textContent="More ideas";save();render();
 }
 $("#moreBtn").addEventListener("click",getIdeas);
