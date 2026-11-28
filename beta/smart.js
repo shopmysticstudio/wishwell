@@ -227,13 +227,14 @@ function score(p, T, C, cutP, want) {
   if (want && want.length && p.tg && p.tg.l) for (const l of p.tg.l) if (want.includes(l)) s += BROAD.includes(l) ? 0.08 : 0.2;
   return { p, s, best: bt ? best / bt.w : 0, t: bt, pv };
 }
-function allowed(p, mb, seen, notech) {
+function allowed(p, mb, seen, notech, avoid) {
   if (seen.has(p.t.toLowerCase()) || p.lo > mb || (A.S.budget === "9999" && p.hi < 150)) return false;
   // Ages are a hard filter: untagged ideas never go to kids under 13, and with no age, ideas only for young kids stay out.
   const qb = band(A.S.age || ""), a = p.tg && p.tg.a;
   if (qb) { if (a ? !a.includes(qb) : KIDS.includes(qb)) return false; }
   else if (a && a.length && a.every(x => KIDS.includes(x))) return false;
   if (notech && !(p.tg && p.tg.nt)) return false;
+  if (avoid && avoid.length && p.tg && p.tg.i && p.tg.i.some(i => avoid.includes(i))) return false;
   const tx = (p.t + " " + p.b[4]).toLowerCase();
   if (GEN_RE.test(tx) && !((A.S.lean === "fem" && FEM_RE.test(tx)) || (A.S.lean === "masc" && MASC_RE.test(tx)))) return false;
   return true;
@@ -264,7 +265,7 @@ function rankRound(n) {
   const seedT = seedTerms();
   const TT = T.length ? T : seedT;
   const tn = A.topicsNow ? A.topicsNow() : { want: [], notech: false };
-  const scored = W.pool.filter(p => allowed(p, mb, seen, tn.notech)).map(p => score(p, TT, C, cutP, tn.want)).sort((a, b) => b.s - a.s);
+  const scored = W.pool.filter(p => allowed(p, mb, seen, tn.notech, tn.avoid)).map(p => score(p, TT, C, cutP, tn.want)).sort((a, b) => b.s - a.s);
   const picks = [], cats = {}, kinds = new Set(), cap = catCap(n), wn = wildCount(n), dups = W.found.dups;
   const skip = { cap: 0, rep: 0, own: 0, ok: scored.length, all: W.pool.length };
   for (const x of scored) {

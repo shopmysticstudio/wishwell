@@ -1448,11 +1448,25 @@ const TOPIC_MAP=[[/\b(pasta|italian|ravioli|lasagn\w*|gnocchi|risotto)\b/,["food
  [/\b(gym|running|runner|yoga|fitness|workouts?)\b/,["fitness"]],[/\b(puzzles?)\b/,["puzzles"]],[/\b(wooden|wood toys?|montessori|waldorf)\b/,["wooden"]],[/\b(dolls?)\b/,["doll"]],
  [/\b(blankets?|knit\w*)\b/,["blanket"]],[/\b(mud kitchen|sandbox|water table)\b/,["outdoors","kitchen"]],[/\b(music|songs?|sing\w*|piano|guitar)\b/,["music"]],
  [/\b(pok[eé]mon|trading cards?|tcg|card collect\w*)\b/,["gamer","trading","card"]],[/\b(frogs?|toads?)\b/,["frog"]],[/\b(cand(y|ies)|gumm(y|ies)|sour|sweets|chocolate)\b/,["candy"]],
- [/\b(nightmare before christmas|spooky|goth\w*|halloween|tim burton)\b/,["spooky","gothic"]]];
+ [/\b(nightmare before christmas|spooky|goth\w*|halloween|tim burton)\b/,["spooky","gothic"]],
+ [/\b(football|nfl|bears|packers|chiefs|eagles|cowboys|super bowl|game day)\b/,["football","sports"]],[/\b(walk\w*|steps|treadmill)\b/,["walking","fitness"]],
+ [/\b(stays? (at )?home|homebody|cozy|winter|cold)\b/,["cozy","heated"]]];
 const NOTECH_RE=/\b(no (tech|screens?|electronics)|screen[- ]free|unplugged|low[- ]tech|montessori|waldorf)\b/;
 const topicsNow=()=>{const d=detailTopics();try{if(window.WWSmart&&WWSmart.topics)WWSmart.topics().forEach(w=>{if(!d.want.includes(w)&&d.want.length<12)d.want.push(w)})}catch(e){}return d};
-function detailTopics(){const tx=String(S.notes||"").toLowerCase();const want=new Set();TOPIC_MAP.forEach(([re,w])=>{if(re.test(tx))w.forEach(x=>want.add(x))});
-  return{want:[...want].slice(0,12),notech:NOTECH_RE.test(tx)}}
+/* Details read in clauses: "doesn't like cooking or puzzles" never counts as liking them; it becomes interests to avoid.
+   A comma list after a "doesn't like" stays negative until a clause says likes, loves or enjoys again. */
+const NEG_RE=/\b(doesn'?t|does not|don'?t|do not|didn'?t|isn'?t|not (into|a fan|big on)|hates?|dislikes?|can'?t stand|never)\b/,POS_RE=/\b(likes?|loves?|enjoys?|into|obsessed|fan of)\b/;
+const EASY_RE=/\b(alexa|echo dot|voice assistant|not (very )?tech\w*|(can'?t|doesn'?t know how to|does not know how to|hard to|struggles to) set ?up)\b/;
+const AVOID_MAP=[["Cooking",/\b(cook\w*|bak(e|es|ing)|kitchen)\b/],["Puzzles",/\bpuzzles?\b/],["Crafts",/\b(crafts?|knit\w*|sewing|diy)\b/],["Art",/\b(arts?|drawing|painting)\b/],
+ ["Books",/\b(books?|reading)\b/],["Gaming",/\b(gaming|video games?)\b/],["Music",/\bmusic\b/],["Sports",/\bsports\b/],["Outdoors",/\b(outdoors|camping|hiking)\b/],["Tech",/\b(tech|gadgets?)\b/],
+ ["Travel",/\btravel\w*\b/],["Movies and shows",/\b(movies|tv)\b/],["Coffee and tea",/\b(coffee|tea)\b/],["Beauty",/\b(makeup|beauty)\b/],["Jewelry",/\bjewelry\b/],["Style",/\b(clothes|fashion)\b/]];
+function detailTopics(){const tx=String(S.notes||"").toLowerCase().replace(/[\u2018\u2019]/g,"'");const want=new Set(),avoid=new Set();
+  tx.split(/[.;!?\n]|\bbut\b/).forEach(sent=>{let neg=false;sent.split(",").forEach(c=>{c=c.trim();if(!c)return;
+    if(NEG_RE.test(c))neg=true;else if(POS_RE.test(c))neg=false;
+    if(neg){if(!NOTECH_RE.test(c))AVOID_MAP.forEach(([n,re])=>{if(re.test(c))avoid.add(n)});return}
+    TOPIC_MAP.forEach(([re,w])=>{if(re.test(c))w.forEach(x=>want.add(x))})})});
+  if(EASY_RE.test(tx))["easy","voice"].forEach(x=>want.add(x));
+  return{want:[...want].slice(0,12),notech:NOTECH_RE.test(tx),avoid:[...avoid].filter(a=>!(S.ints||[]).includes(a)).slice(0,8)}}
 async function poolIdeas(n){
   if(!AI_ON||n<1)return 0;
   const kept=S.kept.map(byId).filter(i=>i&&!i.mine).map(i=>i.title),cut=S.items.filter(i=>i.status==="cut").map(i=>i.title);
