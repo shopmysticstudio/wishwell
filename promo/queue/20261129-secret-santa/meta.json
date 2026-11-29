@@ -1,0 +1,42 @@
+{
+ "id": "20261129-secret-santa",
+ "theme": "secret-santa",
+ "made": "2026-11-29T04:08:41+00:00",
+ "seconds": 18.2,
+ "title": "Secret Santa soon and you have nothing?",
+ "ideas": [
+  {
+   "key": "book light",
+   "title": "Book Light",
+   "c": "Books",
+   "price": "$10 to $25"
+  },
+  {
+   "key": "secret message decoder pen",
+   "title": "Secret Message Decoder Pen",
+   "c": "Tech",
+   "price": "$10 to $25"
+  },
+  {
+   "key": "frog phone stand",
+   "title": "Frog Phone Stand",
+   "c": "Tech",
+   "price": "$10 to $25"
+  },
+  {
+   "key": "cozy socks set",
+   "title": "Cozy Socks Set",
+   "c": "Style",
+   "price": "$10 to $20"
+  },
+  {
+   "key": "moon phase nightlight",
+   "title": "Moon Phase Nightlight",
+   "c": "Art",
+   "price": "$15 to $25"
+  }
+ ],
+ "caption": "Secret Santa soon and you have nothing?\n\nWhich one would you pick, 1 to 5?\n\n1. Book Light ($10 to $25)\n2. Secret Message Decoder Pen ($10 to $25)\n3. Frog Phone Stand ($10 to $25)\n4. Cozy Socks Set ($10 to $20)\n5. Moon Phase Nightlight ($15 to $25)\n\nSend this to someone who needs it. Price ranges are estimates. Get ideas made for your person, free on Wishwell (link in bio).\n\n#secretsanta #giftsunder25 #christmasgifts #wishwell #giftguide",
+ "site": "https://shopmysticstudio.github.io/wishwell/",
+ "voice": "Piper LibriTTS speaker 342 (CC BY 4.0 dataset)"
+}

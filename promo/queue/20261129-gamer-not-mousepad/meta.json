@@ -1,0 +1,42 @@
+{
+ "id": "20261129-gamer-not-mousepad",
+ "theme": "gamer-not-mousepad",
+ "made": "2026-11-29T04:09:17+00:00",
+ "seconds": 18.1,
+ "title": "Your gamer friend doesn't need another mousepad",
+ "ideas": [
+  {
+   "key": "custom gaming controller skin",
+   "title": "Custom Gaming Controller Skin",
+   "c": "Gaming",
+   "price": "$15 to $30"
+  },
+  {
+   "key": "mechanical keyboard keycap set",
+   "title": "Mechanical Keyboard Keycap Set",
+   "c": "Tech",
+   "price": "$20 to $45"
+  },
+  {
+   "key": "mini retro handheld game",
+   "title": "Mini Retro Handheld Game",
+   "c": "Gaming",
+   "price": "$25 to $50"
+  },
+  {
+   "key": "gaming headset",
+   "title": "Gaming Headset",
+   "c": "Gaming",
+   "price": "$50 to $200"
+  },
+  {
+   "key": "virtual reality headset",
+   "title": "Virtual Reality Headset",
+   "c": "Gaming",
+   "price": "$200 to $400"
+  }
+ ],
+ "caption": "Your gamer friend doesn't need another mousepad\n\nWhich one would you pick, 1 to 5?\n\n1. Custom Gaming Controller Skin ($15 to $30)\n2. Mechanical Keyboard Keycap Set ($20 to $45)\n3. Mini Retro Handheld Game ($25 to $50)\n4. Gaming Headset ($50 to $200)\n5. Virtual Reality Headset ($200 to $400)\n\nSend this to someone who needs it. Price ranges are estimates. Get ideas made for your person, free on Wishwell (link in bio).\n\n#gamergifts #giftsforgamers #giftideas #wishwell #giftguide",
+ "site": "https://shopmysticstudio.github.io/wishwell/",
+ "voice": "Piper LibriTTS speaker 342 (CC BY 4.0 dataset)"
+}

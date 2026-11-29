@@ -1,0 +1,42 @@
+{
+ "id": "20261129-dont-want-anything",
+ "theme": "dont-want-anything",
+ "made": "2026-11-29T04:09:06+00:00",
+ "seconds": 18.7,
+ "title": "For the person who says \"I don't want anything\"",
+ "ideas": [
+  {
+   "key": "hot cocoa and tea sampler",
+   "title": "Hot Cocoa and Tea Sampler",
+   "c": "Food",
+   "price": "$15 to $35"
+  },
+  {
+   "key": "monthly flower delivery",
+   "title": "Monthly Flower Delivery",
+   "c": "Experiences",
+   "price": "$40 to $75"
+  },
+  {
+   "key": "escape room experience",
+   "title": "Escape Room Experience",
+   "c": "Experiences",
+   "price": "$35 to $75"
+  },
+  {
+   "key": "fresh pasta making class",
+   "title": "Fresh Pasta Making Class",
+   "c": "Experiences",
+   "price": "$60 to $150"
+  },
+  {
+   "key": "concert tickets for a favorite artist",
+   "title": "Concert Tickets for a Favorite Artist",
+   "c": "Experiences",
+   "price": "$60 to $250"
+  }
+ ],
+ "caption": "For the person who says \"I don't want anything\"\n\nWhich one would you pick, 1 to 5?\n\n1. Hot Cocoa and Tea Sampler ($15 to $35)\n2. Monthly Flower Delivery ($40 to $75)\n3. Escape Room Experience ($35 to $75)\n4. Fresh Pasta Making Class ($60 to $150)\n5. Concert Tickets for a Favorite Artist ($60 to $250)\n\nSend this to someone who needs it. Price ranges are estimates. Get ideas made for your person, free on Wishwell (link in bio).\n\n#giftsforhim #giftsforher #hardtoshopfor #wishwell #giftguide",
+ "site": "https://shopmysticstudio.github.io/wishwell/",
+ "voice": "Piper LibriTTS speaker 342 (CC BY 4.0 dataset)"
+}
