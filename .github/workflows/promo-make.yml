@@ -7,8 +7,9 @@ on:
     inputs:
       count: { description: "How many videos (1 to 3)", default: "1", required: true }
       theme: { description: "Theme id (blank = next in rotation)", default: "", required: false }
-  schedule:
-    - cron: "7 15 * * *"   # 10:07 AM Eastern
+  # Daily schedule is off until the social-post environment is confirmed to wait for approval.
+  # schedule:
+  #   - cron: "7 15 * * *"   # 10:07 AM Eastern
 permissions:
   contents: write
   actions: write
