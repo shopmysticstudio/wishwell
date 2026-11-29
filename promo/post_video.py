@@ -3,7 +3,7 @@
 
     python3 promo/post_video.py --id 20261129-gamer
 
-Instagram Reels (public): needs IG_USER_ID and IG_ACCESS_TOKEN. Meta fetches the video from the
+Instagram Reels (public): needs IG_USER_ID (the Instagram account id) and IG_ACCESS_TOKEN. Meta fetches the video from the
 public Pages address, so the video must already be live on the site.
 TikTok (optional): sends the video to the TikTok inbox as a draft; Leo finishes posting in the app.
 Needs TIKTOK_CLIENT_KEY, TIKTOK_CLIENT_SECRET and TIKTOK_REFRESH_TOKEN.
@@ -13,7 +13,9 @@ Writes promo/queue/<id>/posted.json so a video is never posted twice.
 import argparse, datetime, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-IG = "https://graph.instagram.com/" + os.environ.get("IG_API_VERSION", "v25.0")
+# New Meta apps use "API setup with Unified login": graph.facebook.com with a business system-user token.
+# Apps made before late Oct 2026 with "Instagram login" can set IG_API_HOST to graph.instagram.com.
+IG = "https://" + os.environ.get("IG_API_HOST", "graph.facebook.com") + "/" + os.environ.get("IG_API_VERSION", "v25.0")
 TT = "https://open.tiktokapis.com"
 
 
