@@ -1,7 +1,8 @@
-/* Wishwell page counter. Counts one page view per visit, and clicks on a few buttons, as daily
-   totals: the page, the site you came from (domain only), and phone or desktop. No cookies, no ids,
-   nothing saved on your device. On by default; skipped after No thanks in the app's privacy notice or with
-   the Share tab switch off (the same choice the round log uses). */
+/* Wishwell page counter. Counts one page view per visit, and clicks on a few buttons, as hourly
+   totals: the page, the site you came from (domain only), and phone or desktop. No cookies and no ids.
+   It also remembers, in this browser only ("wishwell-src"), where you first came from: that site's domain
+   and any utm tags on the link. The app sends that with its visit steps. On by default; skipped after
+   No thanks in the app's privacy notice or with the Share tab switch off (the same choice the round log uses). */
 (function () {
   if (location.hostname !== "shopmysticstudio.github.io") return;
   var choice = "";
@@ -11,6 +12,15 @@
   if (!/\/$/.test(page)) page += "/";
   var ref = "";
   try { var h = new URL(document.referrer).hostname; if (h && h !== location.hostname) ref = h; } catch (e) {}
+  // First visit only: the referring domain and utm tags, kept in this browser for the app's visit steps.
+  if (choice !== "no") {
+    try {
+      if (!localStorage.getItem("wishwell-src")) {
+        var q = new URLSearchParams(location.search), t = function (k) { return String(q.get(k) || "").slice(0, 60); };
+        localStorage.setItem("wishwell-src", JSON.stringify({ r: ref, us: t("utm_source"), um: t("utm_medium"), uc: t("utm_campaign") }));
+      }
+    } catch (e) {}
+  }
   var phone = false;
   try { phone = matchMedia("(pointer: coarse)").matches && Math.min(screen.width, screen.height) < 600; } catch (e) {}
   var stopped = false;

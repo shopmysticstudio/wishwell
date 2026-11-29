@@ -971,11 +971,39 @@ const LOG_BASE=AI_ON&&location.hostname==="shopmysticstudio.github.io"?String(CF
 let LOGOK="";try{LOGOK=localStorage.getItem("wishwell-share-ok")||""}catch(e){}
 const setLogOk=v=>{LOGOK=v;try{localStorage.setItem("wishwell-share-ok",v)}catch(e){}};
 let LOG_URL=LOG_BASE&&LOGOK!=="no"?LOG_BASE:"";
-function logOptIn(){setLogOk("yes");LOG_URL=LOG_BASE;try{window.wishwellCountStart&&window.wishwellCountStart()}catch(e){}shareSwSync()}
+function logOptIn(){setLogOk("yes");LOG_URL=LOG_BASE;setTimeout(()=>fvLand(),0);try{window.wishwellCountStart&&window.wishwellCountStart()}catch(e){}shareSwSync()}
 function logOptOut(){setLogOk("no");LOG_URL="";try{window.wishwellCountStop&&window.wishwellCountStop()}catch(e){}shareSwSync()}
 function shareSwSync(){const c=$("#shareSw");if(c)c.checked=!!LOG_URL}
 const LOG_SURF=/\/beta\//.test(location.pathname)?"beta":"web";
 const newLid=()=>{const a=new Uint8Array(16);crypto.getRandomValues(a);return [...a].map(x=>x.toString(16).padStart(2,"0")).join("")};
+/* Visit steps (the funnel): which steps this browser reached (landed, started a list, got round 1, rated,
+   kept, got round 2, shared, tapped Buy, tapped a pass), where it first came from (the referring site's domain
+   and any utm tags, kept in "wishwell-src"), and rough time with the app on screen. Uses its own random id
+   ("wishwell-fv"), not the browser id for free rounds, and never a name, email, Details or license key.
+   Same sharing choice as the round log; nothing before the age check, and nothing for under-13s. */
+const FV_URL=LOG_BASE?LOG_BASE.replace(/\/r$/,"/f"):"";
+let FV={};try{FV=JSON.parse(localStorage.getItem("wishwell-fv")||"{}")||{}}catch(e){FV={}}
+if(!/^[0-9a-f]{32}$/.test(FV.v||""))FV={v:newLid()};FV.s=FV.s&&typeof FV.s==="object"?FV.s:{};FV.t=+FV.t||0;
+const fvSave=()=>{try{localStorage.setItem("wishwell-fv",JSON.stringify(FV))}catch(e){}};
+function fvSrc(){let o=null;try{o=JSON.parse(localStorage.getItem("wishwell-src")||"null")}catch(e){}
+  if(!o||typeof o!=="object"){let r="";try{const h=new URL(document.referrer).hostname;if(h&&h!==location.hostname)r=h}catch(e){}
+    const q=new URLSearchParams(location.search),t=k=>String(q.get(k)||"").slice(0,60);o={r,us:t("utm_source"),um:t("utm_medium"),uc:t("utm_campaign")};
+    try{if(LOGOK!=="no")localStorage.setItem("wishwell-src",JSON.stringify(o))}catch(e){}}
+  return o}
+let fvAt=Date.now(),fvOn=document.visibilityState!=="hidden",fvSentT=-1;
+const fvTick=()=>{const n=Date.now();if(fvOn)FV.t+=Math.min(900,Math.max(0,(n-fvAt)/1000));fvAt=n};
+const fvPhone=()=>{try{return matchMedia("(pointer: coarse)").matches&&Math.min(screen.width,screen.height)<600}catch(e){return false}};
+function fv(step,lid){
+  if(!FV_URL||!LOG_URL||!S.ageOk||S.u13)return;
+  if(step!=="landed"&&step!=="list"&&step!=="time"){if(FV.s[step])return;FV.s[step]=1}
+  fvTick();if(step==="time"){if(Math.round(FV.t)<=fvSentT+4)return}fvSentT=Math.round(FV.t);fvSave();
+  const o=fvSrc(),b=JSON.stringify({v:FV.v,e:step,l:lid||undefined,sec:Math.round(FV.t),r:o.r||"",us:o.us||"",um:o.um||"",uc:o.uc||"",d:fvPhone()?"phone":"desktop",w:LOG_SURF});
+  try{fetch(FV_URL,{method:"POST",body:b,keepalive:true,headers:{"content-type":"text/plain"}}).catch(()=>{try{navigator.sendBeacon&&navigator.sendBeacon(FV_URL,new Blob([b],{type:"text/plain"}))}catch(e){}})}catch(e){}
+}
+function fvLand(){let done=false;try{done=sessionStorage.getItem("ww-fv-landed")==="1"}catch(e){}if(done)return;
+  if(!FV_URL||!LOG_URL||!S.ageOk||S.u13)return;try{sessionStorage.setItem("ww-fv-landed","1")}catch(e){}fv("landed")}
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden"){fv("time");fvOn=false}else{fvAt=Date.now();fvOn=true}});
+setTimeout(fvLand,1200);
 /* a plain fetch first, like the AI calls (some blockers drop beacons), and a beacon only if fetch fails */
 /* Resolves true once Wishwell's server took it (a plain text POST needs no preflight, and the reply is readable). */
 function logSend(body){if(!LOG_URL)return Promise.resolve(false);const u=LOG_URL;try{const b=JSON.stringify(body);
@@ -1101,7 +1129,7 @@ $("#copyClose").addEventListener("click",()=>$("#copyM").hidden=true);
     if(!m||!y){$("#ageMsg").textContent="Pick a month and a year.";return}
     const months_=(now.getFullYear()*12+now.getMonth()+1)-(y*12+m);
     $("#ageM").value="";$("#ageY").value="";
-    if(months_/12>=13){S.ageOk=true;save();show("start")}
+    if(months_/12>=13){S.ageOk=true;save();show("start");fvLand()}
     else{S.u13=true;save();renderAge()}
   });
 }
@@ -1149,7 +1177,7 @@ function renderQuiz(){
    <label class="field" style="max-width:720px"><span class="small muted">Details</span><textarea id="qNotes" maxlength="400" placeholder="Loves baking and true crime shows, already has a stand mixer">${esc(S.notes)}</textarea></label><button type="button" class="btn primary wide" style="max-width:720px" id="qGo">Fish out my ideas</button>`}
   $("#qbody").innerHTML=h;
 }
-const qNext=()=>{if(qi<STEPS.length-1){qi++;save();renderQuiz();window.scrollTo(0,0)}};
+const qNext=()=>{fv("started");if(qi<STEPS.length-1){qi++;save();renderQuiz();window.scrollTo(0,0)}};
 $("#qbody").addEventListener("click",e=>{
   const id=STEPS[qi];const t=e.target;
   const ag=t.closest("[data-age]");if(ag){S.age=ag.dataset.age;qNext();return}
@@ -1167,7 +1195,7 @@ $("#qBack").addEventListener("click",()=>{if(qi>0){qi--;renderQuiz()}});
 function finishQuiz(){
   seedInts();
   S.m.quizDone=(S.m.quizDone||0)+1;
-  logFlush();S.lid=newLid();
+  logFlush();S.lid=newLid();fv("list",S.lid);
   S.items=S.items.filter(i=>i.status==="kept"||i.status==="have"||i.mine);
   $("#qbar").style.width="100%";const tags=tasteTags();
   show("ideas");if(tags.length)toast("Taste: "+tags.slice(0,3).join(", "));getIdeas();
@@ -1455,7 +1483,7 @@ async function getIdeas(){
   if(note)msg.innerHTML=`<p class="note">${note}</p>`;
   /* when saved, matched ideas filled the round, these aren't starter ideas */
   if(fill>=4){const e=msg.querySelector(".note");if(e)e.innerHTML=e.innerHTML.replace("Showing starter ideas instead","Showing matched ideas instead").replace(/These are starter ideas/g,"These are matched ideas").replace(/so these are starter ideas/g,"so these are matched ideas")}
-  logRound();setAi();busy=false;mb.disabled=false;mb.textContent="More ideas";save();render();
+  logRound();if(got){fv("round1");if(S.round>=2)fv("round2")}setAi();busy=false;mb.disabled=false;mb.textContent="More ideas";save();render();
 }
 $("#moreBtn").addEventListener("click",getIdeas);
 
@@ -1488,7 +1516,8 @@ $("#ideaGrid").addEventListener("click",e=>{
   const b=e.target.closest("button[data-a]");const card=e.target.closest(".card[data-id]");
   const it=byId(b?b.dataset.id:card?card.dataset.id:"");if(!it)return;const a=b?b.dataset.a:"keep";
   if(a==="cmp"){openCompare(it);return}
-  if(a==="keep"){it.status=it.status==="kept"?"new":"kept";if(it.status==="kept"){S.m.circled++;freshId=it.id;cardSound("circle");moreLike(it)}syncKept();save();render();freshId="";return}
+  if(a==="keep"||a==="cut"||a==="have")fv("rated");
+  if(a==="keep"){it.status=it.status==="kept"?"new":"kept";if(it.status==="kept"){fv("kept");S.m.circled++;freshId=it.id;cardSound("circle");moreLike(it)}syncKept();save();render();freshId="";return}
   const gone=()=>{syncKept();save();render()};
   if(a==="cut"){it.status="cut";S.m.cut++;cardSound("cut");sinkLike(it);toast("Cut. Ideas like it move down the list.")}
   if(a==="have"){it.status="have";S.m.have=(S.m.have||0)+1;const t=it.title.toLowerCase();if(!S.have.includes(t))S.have.push(t);toast("Got it. It won't come back. Undo at the bottom.")}
@@ -1570,10 +1599,10 @@ function renderShare(){
 }
 $("#listName").addEventListener("input",e=>{S.listName=e.target.value;save();renderShare()});
 [["#optPrice","price"],["#optWhy","why"]].forEach(([s,k])=>$(s).addEventListener("change",e=>{S.opt[k]=e.target.checked;save();renderShare()}));
-$("#linkBtn").addEventListener("click",()=>{if(!S.kept.length){toast("Circle some ideas first");return}S.m.linkCopies++;save();copy(shareLink(),"Link copied. Paste it to family.")});
+$("#linkBtn").addEventListener("click",()=>{if(!S.kept.length){toast("Circle some ideas first");return}S.m.linkCopies++;save();fv("shared");copy(shareLink(),"Link copied. Paste it to family.")});
 /* copying the list out as text comes with the Holiday Pass; the share link stays free */
 if(!hasPass())$("#copyBtn").textContent="Copy as text (Holiday Pass)";
-$("#copyBtn").addEventListener("click",()=>{if(!hasPass()){openPlans("Copying your list as text comes with the Holiday Pass. Your share link stays free.","holiday");return}if(!S.kept.length){toast("Circle some ideas first");return}S.m.textCopies++;save();copy(shareText(),"Copied. Paste it in a text.")});
+$("#copyBtn").addEventListener("click",()=>{if(!hasPass()){openPlans("Copying your list as text comes with the Holiday Pass. Your share link stays free.","holiday");return}if(!S.kept.length){toast("Circle some ideas first");return}S.m.textCopies++;save();fv("shared");copy(shareText(),"Copied. Paste it in a text.")});
 $("#famBtn").addEventListener("click",()=>{if(!S.kept.length){toast("Circle some ideas first");return}S.m.previews++;FAM={data:unpackList(packList()),preview:true};show("family")});
 
 /* family view of a shared list */
@@ -1592,7 +1621,7 @@ $("#makeOwn").addEventListener("click",()=>{S.m.makeOwn++;FAM=null;try{history.r
 $("#famBack").addEventListener("click",()=>{FAM=null;show("share")});
 
 /* buy clicks, counted wherever they happen */
-document.addEventListener("click",e=>{const a=e.target.closest("a.buy");if(!a)return;S.m.buy++;if(a.dataset.fam)S.m.famBuy++;save()});
+document.addEventListener("click",e=>{const a=e.target.closest("a.buy");if(!a)return;fv("buy");S.m.buy++;if(a.dataset.fam)S.m.famBuy++;save()});
 
 /* group gift exchange */
 function renderGroup(){
@@ -1639,7 +1668,7 @@ $("#openPlans").addEventListener("click",()=>openPlans());
 $("#closePlans").addEventListener("click",closePlans);
 $("#plans").addEventListener("click",e=>{if(e.target.id==="plans")closePlans()});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"){if(!$("#plans").hidden)closePlans();$("#copyM").hidden=true}});
-$("#plans").addEventListener("click",e=>{const b=e.target.closest("[data-pay]");if(!b)return;S.m.pay[b.dataset.pay]=1;save();if(b.tagName==="A")return;b.textContent="Noted, thanks";$("#payNote").textContent=PAY?"Thanks! The Exchange Pass is coming soon. Your tap is in your test report.":"Thanks! The passes are coming soon. Your tap is in your test report.";});
+$("#plans").addEventListener("click",e=>{const b=e.target.closest("[data-pay]");if(!b)return;fv("pass");S.m.pay[b.dataset.pay]=1;save();if(b.tagName==="A")return;b.textContent="Noted, thanks";$("#payNote").textContent=PAY?"Thanks! The Exchange Pass is coming soon. Your tap is in your test report.":"Thanks! The passes are coming soon. Your tap is in your test report.";});
 
 /* Holiday Pass checkout and license key. The key box asks for the key and the email it was bought with. */
 const normEmail=e=>String(e||"").trim().toLowerCase();
@@ -2034,6 +2063,6 @@ setAi();
 if("serviceWorker" in navigator&&location.protocol==="https:")navigator.serviceWorker.register("sw.js").catch(()=>{});
 }
 </script>
-<script src="../count.js?v=4" defer></script>
+<script src="../count.js?v=5" defer></script>
 </body>
 </html>
