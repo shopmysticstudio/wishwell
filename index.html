@@ -89,6 +89,39 @@
   a:focus-visible,.btn:focus-visible{outline:3px solid var(--gold);outline-offset:4px}
   footer{max-width:980px;margin:0 auto;padding:16px 22px 34px;font-size:13px;color:#a9a6c2;line-height:1.6}
   @media (prefers-reduced-motion:reduce){.btn,.cta{transition:none}}
+
+  /* design polish: alignment, wrapping, mobile */
+  html{color-scheme:dark;-webkit-text-size-adjust:100%}
+  main,footer{padding-left:max(22px,env(safe-area-inset-left));padding-right:max(22px,env(safe-area-inset-right))}
+  h1,h2,.how strong{text-wrap:balance}
+  .lead,.how span,.wait p,.fine,.alt p{text-wrap:pretty}
+  .btn,.cta,.play{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+  .btn{transition:transform .15s,box-shadow .15s}
+  .btn .tag{white-space:nowrap}
+  .actions{gap:14px}
+  .how li{padding:14px 16px}
+  @media (min-width:820px){
+    .hero{align-items:start}
+    .phone{position:sticky;top:40px;margin-top:58px}
+  }
+  @media (max-width:819px){
+    .phone{margin:6px auto 0}
+    .screen{padding:24px 14px;gap:10px}
+    .screen img{width:64px;height:64px}
+    .screen .t{font-size:18px;white-space:nowrap}
+    .screen .s{font-size:13px}
+    .keybox{font-size:13px;letter-spacing:.5px;padding:10px;white-space:nowrap}
+  }
+  @media (max-width:560px){
+    .btn.buy{width:100%;flex-direction:column;gap:6px;padding:14px 20px;font-size:18px;text-align:center}
+    .actions{justify-content:center}
+    .wait form .btn.notify{flex:1 1 100%;justify-content:center}
+    .alt{padding:20px 18px}
+    .alt .cta{width:100%;text-align:center}
+  }
+  .alt .more{max-width:none;padding-top:14px;border-top:1px solid rgba(255,255,255,.12);display:flex;flex-wrap:wrap;gap:6px 28px}
+  .alt .more br{display:none}
+  .alt .more span{flex:1 1 260px}
 </style>
 </head>
 <body>
@@ -141,7 +174,7 @@
   <section class="alt" aria-label="Try it on the web">
     <p>No Android phone? <b>Try Wishwell free in your browser.</b> Take the taste quiz, circle ideas, rank them and share one link. 6 free AI rounds a day.</p>
     <a class="cta" href="app/" data-count="try_free">Try it free</a>
-    <p class="more"><a href="coupons/" data-count="coupons">Shopper coupon codes</a>: codes other shoppers found for Amazon, Target, Walmart and more.<br><a href="advent/" data-count="advent">Holiday Games</a>: 25 levels up the tree, the first 4 free.</p>
+    <p class="more"><span><a href="coupons/" data-count="coupons">Shopper coupon codes</a>: codes other shoppers found for Amazon, Target, Walmart and more.</span><br><span><a href="advent/" data-count="advent">Holiday Games</a>: 25 levels up the tree, the first 4 free.</span></p>
   </section>
 </main>
 <footer>

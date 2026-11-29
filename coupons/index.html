@@ -45,6 +45,20 @@
   .small{font-size:14px;color:#c9c6dd;line-height:1.5}
   a{color:var(--gold)}
   footer{max-width:720px;margin:0 auto;padding:6px 20px 34px;font-size:13px;color:#a9a6c2;line-height:1.6}
+
+  /* design polish */
+  html{color-scheme:dark}
+  h1,.store h2{text-wrap:balance}
+  .lead,.small{text-wrap:pretty}
+  button,.btn,.top{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+  button:hover{filter:brightness(1.08)}
+  .msg:empty{min-height:0}
+  #add .row{align-items:end}
+  #add .row>*{min-width:0}
+  #add button[type=submit]{padding:11px 22px;font-size:16px}
+  .fld{display:grid;gap:4px;flex:1 1 160px;min-width:0}
+  .fld span{font-size:13px;font-weight:800;color:#d6d3e8}
+  @media (max-width:520px){#add .row>*{flex-basis:100%}#add button[type=submit]{width:100%}}
 </style>
 </head>
 <body>
@@ -52,7 +66,7 @@
   <a class="top" href="../"><img src="../img/mark.png" alt="" width="44" height="44"><b>Wishwell</b></a>
   <h1>Shopper coupon codes</h1>
   <p class="lead">Codes other shoppers found, grouped by store. Copy one, try it at checkout, then tap whether it worked so the good ones rise to the top.</p>
-  <div id="list"><p class="none">Loading codes...</p></div>
+  <div id="list"><p class="none">Loading codes…</p></div>
 
   <section class="store" aria-labelledby="addh">
     <h2 id="addh">Share a code you found</h2>
@@ -62,8 +76,8 @@
         <input id="code" maxlength="24" placeholder="Code, like SAVE10" aria-label="Code" autocapitalize="characters" spellcheck="false" required>
       </div>
       <div class="row">
-        <input id="about" maxlength="60" placeholder="What it's for (optional), like 20% off toys" aria-label="What it's for (optional)">
-        <input id="exp" type="date" aria-label="Ends on (optional)" title="Ends on (optional)">
+        <input id="about" maxlength="60" placeholder="What it's for, like 20% off toys" aria-label="What it's for (optional)">
+        <label class="fld"><span>Ends on (optional)</span><input id="exp" type="date" title="Ends on (optional)"></label>
       </div>
       <input class="hp" id="website" tabindex="-1" aria-hidden="true">
       <div><button type="submit">Share code</button></div>
