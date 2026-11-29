@@ -67,8 +67,8 @@ assert.equal(h.get("x-dry-left"), "24");
 assert.equal([...store.keys()].length, 0, "no KV writes");
 // No device id needed, and a device's own rounds are untouched.
 assert.equal(sql.prepare("SELECT COUNT(*) n FROM ai_use WHERE k LIKE 'dev:%' OR k LIKE 'dd:%'").get().n, 0);
-// It counts toward the everyone-together daily cap.
-assert.equal(sql.prepare("SELECT n FROM ai_use WHERE k LIKE 'gd:%'").get().n, 1);
+// It leaves the everyone-together daily cap alone.
+assert.equal(sql.prepare("SELECT COUNT(*) n FROM ai_use WHERE k LIKE 'gd:%'").get().n, 0);
 // crowd: false leaves out the crowd hints.
 [s, b] = await call({ ...body, crowd: false });
 assert.equal(s, 200); assert.deepEqual(b.hints.liked, []);

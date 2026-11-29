@@ -2352,9 +2352,10 @@ async function handle(request, env, ctx) {
     if (dry) {
       if (!beta) return reply({ error: "beta_code_required" }, 403);
       if (!env.DB) return reply({ error: "not_set_up" }, 429);
-      const w = windows(num(env.TRIAL_DAY_START_HOUR_UTC, 5)), globalCap = num(env.TRIAL_GLOBAL_DAILY, 40);
+      // Test runs have their own small daily cap and leave the site's everyone-together free rounds (gd) alone;
+      // the AI guard still applies to them like any round.
+      const w = windows(num(env.TRIAL_DAY_START_HOUR_UTC, 5));
       const counters = [["dry:" + w.day, num(env.DRY_DAILY, 25), 2 * 86400]];
-      if (globalCap > 0) counters.push(["gd:" + w.day, globalCap, 2 * 86400]);
       const r = await reserve(env.DB, counters);
       if (!r) return reply({ error: "dry_limit", reset: w.dayEnd }, 429);
       mode = "dry"; refund = () => unreserve(env.DB, counters.map(c => c[0]));
