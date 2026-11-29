@@ -14,8 +14,12 @@ import argparse, datetime, json, os, re, sys, time, urllib.error, urllib.parse, 
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # New Meta apps use "API setup with Unified login": graph.facebook.com with a business system-user token.
-# Apps made before late Oct 2026 with "Instagram login" can set IG_API_HOST to graph.instagram.com.
-IG = "https://" + os.environ.get("IG_API_HOST", "graph.facebook.com") + "/" + os.environ.get("IG_API_VERSION", "v25.0")
+# Tokens from the app dashboard's "Generate token" start with IG and use graph.instagram.com;
+# system-user tokens use graph.facebook.com. IG_API_HOST overrides the guess.
+def ig_base():
+    tok = os.environ.get("IG_ACCESS_TOKEN", "")
+    host = os.environ.get("IG_API_HOST") or ("graph.instagram.com" if tok.startswith("IG") else "graph.facebook.com")
+    return "https://" + host + "/" + os.environ.get("IG_API_VERSION", "v25.0")
 TT = "https://open.tiktokapis.com"
 
 
@@ -53,6 +57,7 @@ def wait_live(url, minutes=10):
 
 def instagram(meta, video_url, cover_url):
     uid, tok = os.environ["IG_USER_ID"], os.environ["IG_ACCESS_TOKEN"]
+    IG = ig_base()
     auth = {"Authorization": "Bearer " + tok}
     st, r = req("POST", f"{IG}/{uid}/media", headers=auth, data={
         "media_type": "REELS", "video_url": video_url, "cover_url": cover_url,
