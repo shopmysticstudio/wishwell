@@ -1,0 +1,70 @@
+name: Post one promo video
+run-name: "Post video ${{ inputs.id }}"
+# One run = one video. The "post" job uses the social-post environment, which requires Leo's approval
+# (Settings > Environments > social-post > Required reviewers). Approve = post this one video.
+# Reject = nothing is posted. Unanswered runs expire after 30 days.
+on:
+  workflow_dispatch:
+    inputs:
+      id: { description: "Video id (folder name in promo/queue)", required: true }
+permissions:
+  contents: read
+concurrency: { group: "promo-post-${{ inputs.id }}", cancel-in-progress: false }
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Show the video to review
+        env: { ID: "${{ inputs.id }}", SITE: "https://shopmysticstudio.github.io/wishwell/" }
+        run: |
+          echo "$ID" | grep -Eq '^[a-z0-9-]{6,80}$' || { echo "Bad id"; exit 1; }
+          d="promo/queue/$ID"; [ -f "$d/meta.json" ] || { echo "No such video"; exit 1; }
+          [ ! -f "$d/posted.json" ] || echo "Note: this video was already posted somewhere; approving only posts where it hasn't gone yet."
+          python3 - "$d/meta.json" "$SITE" "$ID" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json, sys
+          m = json.load(open(sys.argv[1])); base = sys.argv[2] + "promo/queue/" + sys.argv[3] + "/"
+          print(f"## {m['title']}\n\n**[Watch the video]({base}video.mp4)** ({m['seconds']} s)\n")
+          print(f"[![cover]({base}cover.jpg)]({base}video.mp4)\n")
+          print("**Caption**\n\n```\n" + m["caption"] + "\n```\n")
+          print("Approve the post job to publish this one video. Reject it to skip.")
+          PY
+  post:
+    needs: preview
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: social-post
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Post
+        id: post
+        env:
+          ID: "${{ inputs.id }}"
+          IG_USER_ID: "${{ secrets.IG_USER_ID }}"
+          IG_ACCESS_TOKEN: "${{ secrets.IG_ACCESS_TOKEN }}"
+          TIKTOK_CLIENT_KEY: "${{ secrets.TIKTOK_CLIENT_KEY }}"
+          TIKTOK_CLIENT_SECRET: "${{ secrets.TIKTOK_CLIENT_SECRET }}"
+          TIKTOK_REFRESH_TOKEN: "${{ secrets.TIKTOK_REFRESH_TOKEN }}"
+        run: python3 promo/post_video.py --id "$ID"
+      - name: Save the new TikTok sign-in (only if SECRETS_PAT is set)
+        if: always() && steps.post.outputs.tiktok_refresh != ''
+        env: { GH_TOKEN: "${{ secrets.SECRETS_PAT }}", NEW: "${{ steps.post.outputs.tiktok_refresh }}", REPO: "${{ github.repository }}" }
+        run: |
+          if [ -z "$GH_TOKEN" ]; then echo "::warning::TikTok gave a new refresh token but SECRETS_PAT isn't set, so it wasn't saved."; exit 0; fi
+          gh secret set TIKTOK_REFRESH_TOKEN --env social-post --repo "$REPO" --body "$NEW"
+      - name: Mark as posted
+        if: always()
+        env: { ID: "${{ inputs.id }}" }
+        run: |
+          [ -f "promo/queue/$ID/posted.json" ] || exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "promo/queue/$ID/posted.json"
+          git diff --cached --quiet && exit 0
+          git commit -m "Promo: posted $ID"
+          for i in 1 2 3 4 5; do git pull --rebase -q origin main && git push -q && exit 0; sleep 5; done; exit 1
