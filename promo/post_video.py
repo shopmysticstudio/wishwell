@@ -125,6 +125,8 @@ def main():
     if not re.fullmatch(r"[a-z0-9-]{6,80}", a.id): sys.exit("Bad video id")
     d = os.path.join(ROOT, "promo", "queue", a.id)
     if not os.path.exists(os.path.join(d, "meta.json")): sys.exit(f"No queued video {a.id}")
+    if not os.path.exists(os.path.join(d, "okayed.json")):
+        sys.exit("Not okayed on the Reel Review page, so nothing was posted.")
     posted_path = os.path.join(d, "posted.json")
     posted = json.load(open(posted_path)) if os.path.exists(posted_path) else {}
     meta = json.load(open(os.path.join(d, "meta.json")))

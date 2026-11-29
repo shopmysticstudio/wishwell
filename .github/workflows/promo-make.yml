@@ -1,7 +1,7 @@
 name: Make a promo video
-# Makes one Wishwell promo video (promo/make_videos.py), adds it to promo/queue/ on the site, then starts
-# one "Post one promo video" run for it. That run waits for Leo to approve it in the GitHub app before
-# anything is posted. Daily, or run it by hand. Skips when 3 videos are already waiting for approval.
+# Makes Wishwell promo videos (promo/make_videos.py) and adds them to promo/queue/ on the site. It never
+# posts: each video goes on the Reel Review page, and a post run starts only after Leo okays it there
+# (that run then also waits for his Approve in GitHub). Daily, or run it by hand. Skips when 3 videos are already waiting for approval.
 on:
   workflow_dispatch:
     inputs:
@@ -12,7 +12,7 @@ on:
   #   - cron: "7 15 * * *"   # 10:07 AM Eastern
 permissions:
   contents: write
-  actions: write
+  actions: read
 concurrency: { group: promo-make, cancel-in-progress: false }
 jobs:
   make:
@@ -65,10 +65,8 @@ jobs:
           git add promo/queue
           git commit -m "Promo queue: $(tr '\n' ' ' < /tmp/new-ids.txt)"
           for i in 1 2 3 4 5; do git pull --rebase -q origin main && git push -q && exit 0; sleep 5; done; exit 1
-      - name: Ask for approval (one post run per video)
+      - name: Next step
         if: steps.gate.outputs.skip != '1'
-        env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          while read -r id; do
-            [ -n "$id" ] && gh workflow run promo-post.yml --ref main -f id="$id" && echo "Waiting for approval: $id"
-          done < /tmp/new-ids.txt
+          echo "Queued: $(tr '\n' ' ' < /tmp/new-ids.txt)"
+          echo "Nothing posts from here. Each video goes on the Reel Review page first, and a post run starts only after Leo okays it there."
