@@ -23,6 +23,21 @@ GOLD = (255, 201, 74); SOFT = (215, 210, 235); MUTED = (170, 165, 200)
 
 # Themes. Each picks ideas from the pool; "say" is what the voice reads on the hook card.
 THEMES = [
+    {"id": "secret-santa", "picks": ["book light", "secret message decoder pen", "frog phone stand", "cozy socks set", "moon phase nightlight"], "kicker": "Secret Santa panic?", "hook": "Secret Santa soon and you have nothing?",
+     "say": "Secret Santa soon and you have nothing? Five ideas under twenty five dollars.",
+     "max": 25, "tags": ["secretsanta", "giftsunder25", "christmasgifts"]},
+    {"id": "skip-the-mug", "picks": ["warm touchscreen gloves", "candy tasting box from around the world", "ergonomic laptop stand", "scratch off world map", "stovetop espresso maker"], "kicker": "Cyber Monday cart", "hook": "Skip the mug. Get one of these instead",
+     "say": "Skip the mug this year. Get one of these instead.",
+     "max": 60, "min_hi": 25, "tags": ["cybermonday", "giftideas", "christmasgifts"]},
+    {"id": "dont-want-anything", "picks": ["hot cocoa and tea sampler", "monthly flower delivery", "escape room experience", "fresh pasta making class", "concert tickets for a favorite artist"], "kicker": "Send this to them", "hook": "For the person who says \"I don't want anything\"",
+     "say": "For the person who always says they don't want anything. Try these.",
+     "cats": ["Experiences", "Making", "Room", "Food", "Other"], "tags": ["giftsforhim", "giftsforher", "hardtoshopfor"]},
+    {"id": "gamer-not-mousepad", "picks": ["custom gaming controller skin", "mechanical keyboard keycap set", "mini retro handheld game", "gaming headset", "virtual reality headset"], "kicker": "For the gamer", "hook": "Your gamer friend doesn't need another mousepad",
+     "say": "Your gamer friend does not need another mousepad. Here is what to get instead.",
+     "ints": ["Gaming"], "words": ["gaming", "controller", "vr", "console", "handheld"], "tags": ["gamergifts", "giftsforgamers", "giftideas"]},
+    {"id": "space-friend", "picks": ["moon globe", "space exploration book", "moon phase lamp", "star projector", "telescope for beginners"], "kicker": "For space fans", "hook": "For the friend who won't stop talking about space",
+     "say": "For the friend who will not stop talking about space. Five ideas.",
+     "cats": ["Science"], "ints": ["Space and science"], "tags": ["spacegifts", "sciencegifts", "giftideas"]},
     {"id": "coworker-under-25", "kicker": "Gift guide", "hook": "Coworker gifts under $25",
      "say": "Stuck on a gift for a coworker? Here are five ideas under twenty five dollars.",
      "max": 25, "tags": ["coworkergifts", "secretsanta", "giftsunder25"]},
@@ -46,7 +61,7 @@ THEMES = [
      "cats": ["Science"], "ints": ["Space and science"], "tags": ["spacegifts", "sciencegifts", "giftideas"]},
     {"id": "gamer", "kicker": "For the gamer", "hook": "Gifts for the gamer in your life",
      "say": "Buying for a gamer and have no clue? Start here.",
-     "ints": ["Gaming"], "words": ["gaming", "game", "controller", "vr"], "tags": ["gamergifts", "giftsforgamers", "giftideas"]},
+     "ints": ["Gaming"], "words": ["gaming", "controller", "vr", "console", "handheld"], "tags": ["gamergifts", "giftsforgamers", "giftideas"]},
     {"id": "maker", "kicker": "For makers", "hook": "Gifts for people who build stuff",
      "say": "For the friend who is always building something. Five ideas.",
      "cats": ["Making"], "ints": ["Making"], "tags": ["makergifts", "diygifts", "giftideas"]},
@@ -93,9 +108,15 @@ def score(x):
 
 def pick_ideas(pool, tags, theme, used_keys, rng, n=5):
     """tags = the pool's per-idea factors ("f"); an idea's first two interest tags say what it is for."""
+    if theme.get("picks"):  # hand-picked lists, used as is, in order
+        by = {x["k"]: x for x in pool}
+        return [by[k] for k in theme["picks"] if k in by]
     def fits(x):
         if not x.get("t") or not x.get("lo") or not x.get("hi"): return False
         if x.get("k") in used_keys: return False
+        ages = set((tags.get(x["k"]) or {}).get("a", []))
+        if ages and not ages & {"teen", "adult"}: return False
+        if re.search(r"\b(kids?|toddler|baby|little)\b", x["t"].lower()): return False
         if "max" in theme and x["hi"] > theme["max"] * 1.2: return False
         if "min_hi" in theme and x["hi"] < theme["min_hi"]: return False
         cats, ints, kw = theme.get("cats"), theme.get("ints"), theme.get("words")
@@ -219,7 +240,7 @@ class Art:
         cw, ch = int(860 * s), int(1020 * s)
         box = (W // 2 - cw // 2, 980 - ch // 2, W // 2 + cw // 2, 980 + ch // 2)
         self.card(im, box, 56); d = ImageDraw.Draw(im)
-        d.text((W / 2, box[1] + int(110 * s)), f"#{i + 1}", font=self.caveat(int(110 * s)), fill=GOLD, anchor="mm")
+        d.text((W / 2, box[1] + int(110 * s)), f"#{i + 1} of {len(v['ideas'])}", font=self.caveat(int(100 * s)), fill=GOLD, anchor="mm")
         e = self.emoji(EMOJI.get(idea["c"], "🎁"), int(300 * s))
         if e: im.alpha_composite(e, (W // 2 - e.width // 2, box[1] + int(220 * s)))
         d = ImageDraw.Draw(im)
@@ -235,8 +256,8 @@ class Art:
         m = self.mark.resize((sz, sz), Image.LANCZOS); im.alpha_composite(m, (W // 2 - sz // 2, 330 - (sz - 560) // 2))
         d = ImageDraw.Draw(im)
         d.text((W / 2, 1010), "Wishwell", font=self.nunito(150), fill=CREAM, anchor="mm")
-        d.text((W / 2, 1120), "Want it, list it, get it.", font=self.caveat(78), fill=GOLD, anchor="mm")
-        self.lines(d, ["Gift ideas made for your person.", "Free to try. Link in bio"], self.nunito(54, 800), 1220, (225, 220, 245), 70)
+        d.text((W / 2, 1125), "Send this to someone who needs it", font=self.caveat(76), fill=GOLD, anchor="mm")
+        self.lines(d, ["Get gift ideas made for your person.", "Free. Link in bio"], self.nunito(54, 800), 1220, (225, 220, 245), 70)
         return im
 
 
@@ -247,7 +268,7 @@ def ease(x): x = max(0.0, min(1.0, x)); return 1 - (1 - x) ** 3
 def render(v, art, voice, outdir):
     # Voice lines, one per card; each card lasts as long as its line (with a floor).
     says = [v["say"]] + [f"{NUMBERS[i]}. {x['title']}." for i, x in enumerate(v["ideas"])] + \
-           ["Want ideas made for your person? Try Wishwell free. Link in bio."]
+           ["Send this to someone who needs it. And get ideas made for your person, free on Wishwell. Link in bio."]
     floors = [2.2] + [1.6] * len(v["ideas"]) + [3.0]
     clips = [voice.say(s) for s in says]
     durs = [max(f, len(c) / SR + 0.35) for f, c in zip(floors, clips)]
@@ -335,7 +356,7 @@ def main():
         meta = {
             "id": vid, "theme": theme["id"], "made": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
             "seconds": secs, "title": theme["hook"], "ideas": v["ideas"],
-            "caption": f"{theme['hook']}\n\n{listing}\n\nPrice ranges are estimates. Get ideas made for your person, free on Wishwell (link in bio).\n\n{hashtags}",
+            "caption": f"{theme['hook']}\n\nWhich one would you pick, 1 to 5?\n\n{listing}\n\nSend this to someone who needs it. Price ranges are estimates. Get ideas made for your person, free on Wishwell (link in bio).\n\n{hashtags}",
             "site": a.site, "voice": f"Piper LibriTTS speaker {a.speaker} (CC BY 4.0 dataset)",
         }
         json.dump(meta, open(os.path.join(outdir, "meta.json"), "w"), indent=1, ensure_ascii=False)
