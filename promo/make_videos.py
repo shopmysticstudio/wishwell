@@ -331,11 +331,11 @@ def main():
         outdir = os.path.join(a.queue, vid)
         secs = render(v, art, voice, outdir)
         listing = "\n".join(f"{i + 1}. {x['title']} ({x['price']})" for i, x in enumerate(v["ideas"]))
-        tags = " ".join("#" + t for t in theme["tags"] + ["wishwell", "giftguide"])
+        hashtags = " ".join("#" + t for t in theme["tags"] + ["wishwell", "giftguide"])
         meta = {
             "id": vid, "theme": theme["id"], "made": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
             "seconds": secs, "title": theme["hook"], "ideas": v["ideas"],
-            "caption": f"{theme['hook']}\n\n{listing}\n\nPrice ranges are estimates. Get ideas made for your person, free on Wishwell (link in bio).\n\n{tags}",
+            "caption": f"{theme['hook']}\n\n{listing}\n\nPrice ranges are estimates. Get ideas made for your person, free on Wishwell (link in bio).\n\n{hashtags}",
             "site": a.site, "voice": f"Piper LibriTTS speaker {a.speaker} (CC BY 4.0 dataset)",
         }
         json.dump(meta, open(os.path.join(outdir, "meta.json"), "w"), indent=1, ensure_ascii=False)
