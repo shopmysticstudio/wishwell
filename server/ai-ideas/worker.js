@@ -814,6 +814,66 @@ function cleanHit(raw, startHourUtc) {
   const { day, hour } = etNow(startHourUtc);
   return { day, hour, page, event, ref, dev };
 }
+/* Visit funnel (website only): which steps each browser reached and where it first came from.
+   vid is a random id the app makes for this ("wishwell-fv" in the browser), separate from the browser id
+   used for free rounds; it is never sent with a license key. No names, emails, Details text or internet
+   addresses. Under-13s and people who said No thanks send nothing. */
+const STEP_COLS = { landed: 1, started: 2, list: 2, round1: 3, rated: 4, kept: 5, round2: 6, shared: 7, buy: 8, pass: 9, time: 0 };
+const STEP_FLAG = { landed: "landed", started: "started", list: "started", round1: "round1", rated: "rated", kept: "kept", round2: "round2", shared: "shared", buy: "buy_tap", pass: "pass_tap" };
+const STEP_NAME = { landed: "landed", started: "started", list: "started", round1: "round1", rated: "rated", kept: "kept", round2: "round2", shared: "shared", buy: "buy_tap", pass: "pass_tap" };
+const FUNNEL_TABLES = [
+  "CREATE TABLE IF NOT EXISTS web_visitors (vid TEXT PRIMARY KEY, first_day TEXT NOT NULL, first_hour INTEGER NOT NULL, last_day TEXT NOT NULL, src TEXT NOT NULL DEFAULT 'direct', ref TEXT NOT NULL DEFAULT '', utm_source TEXT NOT NULL DEFAULT '', utm_medium TEXT NOT NULL DEFAULT '', utm_campaign TEXT NOT NULL DEFAULT '', dev TEXT NOT NULL DEFAULT 'desktop', surface TEXT NOT NULL DEFAULT 'web', visits INTEGER NOT NULL DEFAULT 0, lists INTEGER NOT NULL DEFAULT 0, landed INTEGER NOT NULL DEFAULT 0, started INTEGER NOT NULL DEFAULT 0, round1 INTEGER NOT NULL DEFAULT 0, rated INTEGER NOT NULL DEFAULT 0, kept INTEGER NOT NULL DEFAULT 0, round2 INTEGER NOT NULL DEFAULT 0, shared INTEGER NOT NULL DEFAULT 0, buy_tap INTEGER NOT NULL DEFAULT 0, pass_tap INTEGER NOT NULL DEFAULT 0, stage INTEGER NOT NULL DEFAULT 0, last_step TEXT NOT NULL DEFAULT '', secs INTEGER NOT NULL DEFAULT 0)",
+  "CREATE INDEX IF NOT EXISTS web_visitors_src ON web_visitors (src, first_day)",
+  "CREATE TABLE IF NOT EXISTS list_source (list_id TEXT PRIMARY KEY, vid TEXT NOT NULL, day TEXT NOT NULL, hour INTEGER NOT NULL, src TEXT NOT NULL DEFAULT 'direct', ref TEXT NOT NULL DEFAULT '', utm_source TEXT NOT NULL DEFAULT '', utm_medium TEXT NOT NULL DEFAULT '', utm_campaign TEXT NOT NULL DEFAULT '', surface TEXT NOT NULL DEFAULT 'web')",
+  "CREATE INDEX IF NOT EXISTS list_source_vid ON list_source (vid)"
+];
+const SRC_NAMES = [[/(^|\.)reddit\.com$|^redd\.it$/, "reddit"], [/(^|\.)instagram\.com$/, "instagram"], [/(^|\.)(facebook\.com|fb\.com|fb\.me|messenger\.com)$/, "facebook"],
+  [/(^|\.)(t\.co|twitter\.com|x\.com)$/, "x"], [/(^|\.)tiktok\.com$/, "tiktok"], [/(^|\.)(youtube\.com|youtu\.be)$/, "youtube"], [/(^|\.)pinterest\.[a-z.]+$|^pin\.it$/, "pinterest"],
+  [/(^|\.)google\.[a-z.]+$/, "google"], [/(^|\.)(bing\.com|duckduckgo\.com|search\.yahoo\.com|ecosia\.org|search\.brave\.com)$/, "search"], [/(^|\.)discord(app)?\.com$|^discord\.gg$/, "discord"],
+  [/(^|\.)play\.google\.com$/, "google"], [/(^|\.)github\.com$/, "github"]];
+function stepSrc(ref, us) {
+  if (us) { const u = us.replace(/^ig$/, "instagram").replace(/^fb$/, "facebook").replace(/^twitter$/, "x"); return u.slice(0, 30); }
+  if (!ref) return "direct";
+  for (const [re, n] of SRC_NAMES) if (re.test(ref)) return n;
+  return ref;
+}
+function cleanStep(raw, startHourUtc) {
+  if (!raw || typeof raw !== "object") return null;
+  const vid = String(raw.v || "");
+  if (!/^[0-9a-f]{32}$/.test(vid)) return null;
+  const step = String(raw.e || "");
+  if (!(step in STEP_COLS)) return null;
+  const lid = step === "list" ? String(raw.l || "") : "";
+  if (step === "list" && !/^[0-9a-f]{32}$/.test(lid)) return null;
+  let ref = String(raw.r || "").toLowerCase().replace(/^www\./, "");
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(ref) || ref.length > 80 || ref === "shopmysticstudio.github.io") ref = "";
+  const tag = v => String(v || "").toLowerCase().replace(/[^a-z0-9_.-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40);
+  const us = tag(raw.us), um = tag(raw.um), uc = tag(raw.uc);
+  const secs = Math.max(0, Math.min(86400, Math.round(Number(raw.sec) || 0)));
+  const dev = raw.d === "phone" ? "phone" : "desktop";
+  const surface = raw.w === "beta" ? "beta" : "web";
+  const { day, hour } = etNow(startHourUtc);
+  return { vid, step, lid, ref, us, um, uc, src: stepSrc(ref, us), secs, dev, surface, day, hour };
+}
+function stepStatements(db, s) {
+  const st = [];
+  const flag = STEP_FLAG[s.step], n = STEP_COLS[s.step];
+  const sets = ["last_day = ?2", "secs = MAX(secs, ?3)"];
+  if (flag) sets.push(flag + " = 1", "stage = MAX(stage, " + n + ")", "last_step = CASE WHEN " + n + " > stage THEN '" + STEP_NAME[s.step] + "' ELSE last_step END");
+  if (s.step === "landed") sets.push("visits = visits + 1");
+  if (s.step === "list") sets.push("lists = lists + 1");
+  // The source columns are written once, on the first event from this browser (first visit wins).
+  const cols = [], vals = [];
+  if (flag) cols.push(flag, "stage", "last_step"), vals.push("1", String(n), "'" + STEP_NAME[s.step] + "'");
+  if (s.step === "landed") cols.push("visits"), vals.push("1");
+  if (s.step === "list") cols.push("lists"), vals.push("1");
+  const xc = cols.map(c => ", " + c).join(""), xv = vals.map(v => ", " + v).join("");
+  st.push(db.prepare("INSERT INTO web_visitors (vid, first_day, first_hour, last_day, src, ref, utm_source, utm_medium, utm_campaign, dev, surface, secs" + xc + ") VALUES (?1, ?2, ?4, ?2, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?3" + xv + ") ON CONFLICT(vid) DO UPDATE SET " + sets.join(", "))
+    .bind(s.vid, s.day, s.secs, s.hour, s.src, s.ref, s.us, s.um, s.uc, s.dev, s.surface));
+  if (s.step === "list") st.push(db.prepare("INSERT OR IGNORE INTO list_source (list_id, vid, day, hour, src, ref, utm_source, utm_medium, utm_campaign, surface) SELECT ?1, vid, ?2, ?3, src, ref, utm_source, utm_medium, utm_campaign, surface FROM web_visitors WHERE vid = ?4")
+    .bind(s.lid, s.day, s.hour, s.vid));
+  return st;
+}
 // Day and hour (0 to 23) in US Eastern time. Never exact times.
 function etNow(startHourUtc) {
   let day, hour;
@@ -1970,14 +2030,14 @@ async function handle(request, env, ctx) {
     const path0 = new URL(request.url).pathname.replace(/\/+$/, "") || "/";
     // Short names for the page counter and the round log: some content blockers drop any request to a path
     // called /hit or /log, so the site uses /v and /r. The old names keep working.
-    const path = path0 === "/r" ? "/log" : path0 === "/v" ? "/hit" : path0;
+    const path = path0 === "/r" ? "/log" : path0 === "/v" ? "/hit" : path0 === "/f" ? "/step" : path0;
     if (request.method === "OPTIONS") {
       if (appOrigin && path !== "/verify" && path !== "/" && path !== "/signal" && path !== "/log" && path !== "/map" && path !== "/tagwork" && path !== "/tagvotes" && !path.startsWith("/codes")) return reply({ error: "origin_not_allowed" }, 403);
       return new Response(null, { status: 204, headers: cors });
     }
     if (request.method !== "POST") return reply({ error: "use_post" }, 405);
     if (appOrigin && !(path === "/verify" || path === "/signal" || path === "/log" || path === "/map" || path === "/tagwork" || path === "/tagvotes" || path.startsWith("/codes") || (path === "/" && request.headers.get("x-pass-key")))) return reply({ error: "origin_not_allowed" }, 403);
-    if (path !== "/" && path !== "/verify" && path !== "/signal" && path !== "/photo" && path !== "/waitlist" && path !== "/hit" && path !== "/log" && path !== "/codes" && path !== "/codes/add" && path !== "/codes/vote" && path !== "/map" && path !== "/map/score" && path !== "/reward" && path !== "/pool" && path !== "/rank" && path !== "/findings" && path !== "/tagwork" && path !== "/tagvotes" && !/^\/swipe\/(new|get|vote|votes)$/.test(path)) return reply({ error: "not_found" }, 404);
+    if (path !== "/" && path !== "/verify" && path !== "/signal" && path !== "/photo" && path !== "/waitlist" && path !== "/hit" && path !== "/log" && path !== "/step" && path !== "/codes" && path !== "/codes/add" && path !== "/codes/vote" && path !== "/map" && path !== "/map/score" && path !== "/reward" && path !== "/pool" && path !== "/rank" && path !== "/findings" && path !== "/tagwork" && path !== "/tagvotes" && !/^\/swipe\/(new|get|vote|votes)$/.test(path)) return reply({ error: "not_found" }, 404);
 
     const maxBody = path === "/photo" ? MAX_PHOTO_BODY : MAX_BODY;
     const len = Number(request.headers.get("content-length") || 0);
@@ -2025,6 +2085,20 @@ async function handle(request, env, ctx) {
       const { day, hour } = etNow(num(env.TRIAL_DAY_START_HOUR_UTC, 5));
       const go = () => runAll(env.DB, logStatements(env.DB, L, day, hour));
       later(go().catch(async () => { for (const t of LOG_TABLES) await env.DB.prepare(t).run(); await go(); }));
+      return done;
+    }
+    /* /step (/f): the visit funnel, website only. Same per-network limit as page counts, under its own key;
+       nothing about the network is stored. */
+    if (path === "/step") {
+      const done = new Response(null, { status: 204, headers: cors });
+      if (!webOrigin || !env.DB || String(env.FUNNEL || "on") === "off") return done;
+      if (env.HITS && typeof env.HITS.limit === "function") {
+        try { const { success } = await env.HITS.limit({ key: "f:" + network(ip) }); if (!success) return done; } catch (e) {}
+      }
+      const s = cleanStep(raw, num(env.TRIAL_DAY_START_HOUR_UTC, 5));
+      if (!s) return done;
+      const go = () => runAll(env.DB, stepStatements(env.DB, s));
+      later(go().catch(async () => { for (const t of FUNNEL_TABLES) await env.DB.prepare(t).run(); await go(); }));
       return done;
     }
     /* /codes: shared discount codes. Before the per-minute limit, which is per network; these are
