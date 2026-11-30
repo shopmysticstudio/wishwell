@@ -814,7 +814,7 @@ function cleanHit(raw, startHourUtc) {
   const { day, hour } = etNow(startHourUtc);
   return { day, hour, page, event, ref, dev };
 }
-/* Visit funnel (website only): which steps each browser reached and where it first came from.
+/* Visit funnel (website and Android app): which steps each browser reached and where it first came from.
    vid is a random id the app makes for this ("wishwell-fv" in the browser), separate from the browser id
    used for free rounds; it is never sent with a license key. No names, emails, Details text or internet
    addresses. Under-13s and people who said No thanks send nothing. */
@@ -837,23 +837,25 @@ function stepSrc(ref, us) {
   for (const [re, n] of SRC_NAMES) if (re.test(ref)) return n;
   return ref;
 }
-function cleanStep(raw, startHourUtc) {
+function cleanStep(raw, startHourUtc, fromApp) {
   if (!raw || typeof raw !== "object") return null;
   const vid = String(raw.v || "");
-  if (!/^[0-9a-f]{32}$/.test(vid)) return null;
+  if (!/^[0-9a-f]{24,40}$/.test(vid)) return null;
   const step = String(raw.e || "");
   if (!(step in STEP_COLS)) return null;
   const lid = step === "list" ? String(raw.l || "") : "";
-  if (step === "list" && !/^[0-9a-f]{32}$/.test(lid)) return null;
+  if (step === "list" && !/^[0-9a-f]{24,40}$/.test(lid)) return null;
   let ref = String(raw.r || "").toLowerCase().replace(/^www\./, "");
   if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(ref) || ref.length > 80 || ref === "shopmysticstudio.github.io") ref = "";
   const tag = v => String(v || "").toLowerCase().replace(/[^a-z0-9_.-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40);
   const us = tag(raw.us), um = tag(raw.um), uc = tag(raw.uc);
   const secs = Math.max(0, Math.min(86400, Math.round(Number(raw.sec) || 0)));
   const dev = raw.d === "phone" ? "phone" : "desktop";
-  const surface = raw.w === "beta" ? "beta" : "web";
+  // The Android app is always "app" and a phone; its source is the Play install referrer's utm tags, else "play".
+  const surface = fromApp ? "app" : raw.w === "beta" ? "beta" : "web";
+  const src = fromApp && !us && !ref ? "play" : stepSrc(ref, us);
   const { day, hour } = etNow(startHourUtc);
-  return { vid, step, lid, ref, us, um, uc, src: stepSrc(ref, us), secs, dev, surface, day, hour };
+  return { vid, step, lid, ref, us, um, uc, src, secs, dev: fromApp ? "phone" : dev, surface, day, hour };
 }
 function stepStatements(db, s) {
   const st = [];
@@ -2032,11 +2034,11 @@ async function handle(request, env, ctx) {
     // called /hit or /log, so the site uses /v and /r. The old names keep working.
     const path = path0 === "/r" ? "/log" : path0 === "/v" ? "/hit" : path0 === "/f" ? "/step" : path0;
     if (request.method === "OPTIONS") {
-      if (appOrigin && path !== "/verify" && path !== "/" && path !== "/signal" && path !== "/log" && path !== "/map" && path !== "/tagwork" && path !== "/tagvotes" && !path.startsWith("/codes")) return reply({ error: "origin_not_allowed" }, 403);
+      if (appOrigin && path !== "/verify" && path !== "/" && path !== "/signal" && path !== "/log" && path !== "/step" && path !== "/map" && path !== "/tagwork" && path !== "/tagvotes" && !path.startsWith("/codes")) return reply({ error: "origin_not_allowed" }, 403);
       return new Response(null, { status: 204, headers: cors });
     }
     if (request.method !== "POST") return reply({ error: "use_post" }, 405);
-    if (appOrigin && !(path === "/verify" || path === "/signal" || path === "/log" || path === "/map" || path === "/tagwork" || path === "/tagvotes" || path.startsWith("/codes") || (path === "/" && request.headers.get("x-pass-key")))) return reply({ error: "origin_not_allowed" }, 403);
+    if (appOrigin && !(path === "/verify" || path === "/signal" || path === "/log" || path === "/step" || path === "/map" || path === "/tagwork" || path === "/tagvotes" || path.startsWith("/codes") || (path === "/" && request.headers.get("x-pass-key")))) return reply({ error: "origin_not_allowed" }, 403);
     if (path !== "/" && path !== "/verify" && path !== "/signal" && path !== "/photo" && path !== "/waitlist" && path !== "/hit" && path !== "/log" && path !== "/step" && path !== "/codes" && path !== "/codes/add" && path !== "/codes/vote" && path !== "/map" && path !== "/map/score" && path !== "/reward" && path !== "/pool" && path !== "/rank" && path !== "/findings" && path !== "/tagwork" && path !== "/tagvotes" && !/^\/swipe\/(new|get|vote|votes)$/.test(path)) return reply({ error: "not_found" }, 404);
 
     const maxBody = path === "/photo" ? MAX_PHOTO_BODY : MAX_BODY;
@@ -2087,15 +2089,15 @@ async function handle(request, env, ctx) {
       later(go().catch(async () => { for (const t of LOG_TABLES) await env.DB.prepare(t).run(); await go(); }));
       return done;
     }
-    /* /step (/f): the visit funnel, website only. Same per-network limit as page counts, under its own key;
+    /* /step (/f): the visit funnel, from the website and the Android app (APP_FUNNEL off stops the app's). Same per-network limit as page counts, under its own key;
        nothing about the network is stored. */
     if (path === "/step") {
       const done = new Response(null, { status: 204, headers: cors });
-      if (!webOrigin || !env.DB || String(env.FUNNEL || "on") === "off") return done;
+      if (!env.DB || String(env.FUNNEL || "on") === "off" || (appOrigin && String(env.APP_FUNNEL || "on") === "off")) return done;
       if (env.HITS && typeof env.HITS.limit === "function") {
         try { const { success } = await env.HITS.limit({ key: "f:" + network(ip) }); if (!success) return done; } catch (e) {}
       }
-      const s = cleanStep(raw, num(env.TRIAL_DAY_START_HOUR_UTC, 5));
+      const s = cleanStep(raw, num(env.TRIAL_DAY_START_HOUR_UTC, 5), appOrigin);
       if (!s) return done;
       const go = () => runAll(env.DB, stepStatements(env.DB, s));
       later(go().catch(async () => { for (const t of FUNNEL_TABLES) await env.DB.prepare(t).run(); await go(); }));

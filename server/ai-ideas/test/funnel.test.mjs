@@ -60,9 +60,17 @@ const before = sql.prepare("SELECT COUNT(*) AS n FROM web_visitors").get().n;
 assert.equal(await call({ v: "nope", e: "landed" }), 204);
 assert.equal(await call({ v: "c".repeat(32), e: "drop table" }), 204);
 assert.equal(await call({ v: "c".repeat(32), e: "list", l: "x" }), 204);
-assert.equal(await call({ v: "c".repeat(32), e: "landed" }, "https://localhost"), 403);
+assert.equal(await call({ v: "c".repeat(32), e: "landed" }, "https://evil.example", "/v"), 403);
 assert.equal(await call({ v: "c".repeat(32), e: "landed" }, "https://evil.example"), 403);
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM web_visitors").get().n, before);
+// The Android app: surface app, always phone; no tags means src play, Play referrer tags win.
+const P = "9".repeat(32), Q = "8".repeat(32);
+assert.equal(await call({ v: P, e: "landed", d: "desktop", w: "web" }, "https://localhost"), 204);
+r = row(P); assert.equal(r.surface, "app"); assert.equal(r.dev, "phone"); assert.equal(r.src, "play");
+await call({ v: Q, e: "list", l: "7".repeat(24), us: "reddit", um: "social", uc: "gifts" }, "https://localhost");
+r = row(Q); assert.equal(r.src, "reddit"); assert.equal(r.surface, "app"); assert.equal(sql.prepare("SELECT surface FROM list_source WHERE list_id = ?").get("7".repeat(24)).surface, "app");
+env.APP_FUNNEL = "off"; await call({ v: "6".repeat(32), e: "landed" }, "https://localhost"); assert.equal(row("6".repeat(32)), undefined);
+await call({ v: "5".repeat(32), e: "landed" }); assert.equal(row("5".repeat(32)).surface, "web", "web still on"); delete env.APP_FUNNEL;
 // Own site as referrer counts as direct; other domains are kept as the domain.
 await call({ v: "d".repeat(32), e: "landed", r: "shopmysticstudio.github.io" });
 assert.equal(row("d".repeat(32)).src, "direct");
