@@ -293,6 +293,8 @@ footer{max-width:1100px;margin:0 auto;padding:10px max(5vw,16px) 30px;font-size:
 .chip[aria-pressed=true]::before{content:"\2713\00a0";content:"\2713\00a0"/""}
 .chip:active,.tiles .tile:active{transform:translateY(2px)}
 @media(prefers-reduced-motion:reduce){.btn,.buy,.chip,.tile{transition:none}}
+.shortbox{border:2px solid currentColor;border-radius:14px;padding:12px 14px;margin:0 0 14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.shortbox p{margin:0;flex:1 1 220px}
 </style>
 <style>
 html.locked body>*:not(#gate){display:none!important}
@@ -384,6 +386,7 @@ document.getElementById("gateForm").addEventListener("submit",async e=>{
   <p class="small muted" id="photoHint" hidden style="margin:6px 0 0">Add from a photo reads a picture or screenshot of things you want and adds them to your list. It uses one AI round. The photo isn't saved.</p>
   <p class="small muted" style="margin:6px 0 16px">Links from Amazon and most shops turn into an item with the link kept.</p>
   <div id="msg"></div>
+  <div id="shortBox" class="shortbox" hidden></div>
   <div class="grid" id="ideaGrid"></div>
   <div class="row" style="margin:18px 0"><button class="btn primary" type="button" id="moreBtn">More ideas</button><button class="btn" type="button" data-go="rank">Rank my keepers</button></div>
   <details id="cutBox"><summary>Cut items (<span id="cutN">0</span>)</summary><div class="cutlist" id="cutList"></div></details>
@@ -979,13 +982,42 @@ const BANK=[
 ["Pancake art kit", "Food", 15, 35, "cooking food family quirky", "Breakfast shaped like anything."],
 ["Herbal tea advent box", "Food", 20, 40, "tea food cozy", "A new tea to try every day."],
 ["Customized photo blanket", "Room", 35, 80, "photos family cozy", "Favorite photos on a soft blanket."],
-["Cute desk plant set", "Room", 15, 35, "plants desk room", "Little succulents that need almost nothing."]
+["Cute desk plant set", "Room", 15, 35, "plants desk room", "Little succulents that need almost nothing."],
+/* Dads, husbands and brothers (data review, Nov 30): "dadgift" gives them a small lift on men's lists. */
+["Grill tool set with case","Food",30,70,"grilling bbq cooking dadgift","Everything for the grill in one case."],
+["Instant-read meat thermometer","Food",15,40,"grilling bbq cooking gadget dadgift","Perfect steaks without cutting into them."],
+["Smoker wood chips sampler","Food",15,35,"grilling bbq smoker cooking dadgift","New smoky flavors to try."],
+["Barbecue rub and sauce sampler","Food",20,45,"grilling bbq cooking food dadgift","A flight of rubs for the next cookout."],
+["Knife sharpening kit","Food",25,60,"cooking kitchen tools dadgift","Every knife in the drawer like new."],
+["Hot sauce making kit","Food",25,45,"cooking food hot sauce dadgift","Their own bottle of heat."],
+["Magnetic wristband for screws","Making",12,25,"tools diy garage maker dadgift","Screws stay on the wrist, not the floor."],
+["Rechargeable work light","Making",20,50,"tools garage diy cars dadgift","Bright light under the hood or sink."],
+["Garage wall storage rack","Making",30,80,"garage tools organizer diy dadgift","Tools off the floor and easy to find."],
+["Cordless drill and bit set","Making",50,150,"tools diy garage maker dadgift","The tool every project starts with."],
+["Model car kit","Making",20,60,"cars model building maker dadgift","A weekend build for the shelf."],
+["Tire inflator with digital gauge","Tech",30,70,"cars driving gadget tech dadgift","Fills a tire anywhere, stops at the right pressure."],
+["Car trunk organizer","Other",20,45,"cars driving organizer dadgift","No more groceries rolling around."],
+["Desk pad and cable tray set","Room",20,50,"desk room setup office dadgift","A cleaner desk in one afternoon."],
+["Monitor light bar","Tech",30,60,"desk tech office gadget dadgift","Easy on the eyes for late work."],
+["Phone and watch charging dock","Tech",25,60,"desk tech gadget phone dadgift","One spot for everything to charge."],
+["Leather valet tray","Room",20,45,"desk room style dadgift","Keys, wallet and watch in one place."],
+["Pegboard desk organizer","Room",25,60,"desk room organizer maker dadgift","Every desk tool in reach."],
+["Newton's cradle desk toy","Room",15,35,"desk science physics dadgift","Click clack thinking time at the desk."],
+["Standing desk converter","Room",100,200,"desk office fitness dadgift","Stand or sit at the desk they have."],
+["Label maker","Tech",25,50,"organizer tech garage desk dadgift","Every bin and cable finally labeled."],
+["Smart key finder tags","Tech",25,60,"tech gadget phone dadgift","Keys found from their phone."],
+["Golf practice putting mat","Sports",30,70,"golf sports dadgift","Putting practice in the living room."],
+["Fishing tackle box starter set","Outdoors",25,60,"fishing outdoors dadgift","Ready for the next trip to the lake."],
+["Heated vest","Style",60,150,"clothes cozy outdoors winter dadgift","Warm all day at games and in the yard."],
+["Flannel shirt jacket","Style",30,70,"clothes fashion cozy dadgift","The jacket they'll wear every weekend."],
+["Retro game console with classic games","Gaming",40,100,"gaming games retro dadgift","The games they grew up with."],
+["Illustrated world history book","Books",25,50,"books reading history dadgift","Big pictures and stories from the past."]
 ];
 
 const $=s=>document.querySelector(s);
 const esc=v=>String(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const metrics=()=>({quizDone:0,quizTaps:0,ideas:0,circled:0,cut:0,have:0,ai:0,linkCopies:0,textCopies:0,previews:0,buy:0,famBuy:0,famOpens:0,claims:0,makeOwn:0,draws:0,biggest:0,pay:{holiday:0,exchange:0,plus:0}});
-const fresh=()=>({ageOk:false,u13:false,forWho:"me",name:"",age:"",lean:"",ints:[],notes:"",quiz:{},style:"",budget:"any",items:[],kept:[],have:[],seq:0,round:0,aiRounds:0,view:"start",listName:"",group:false,opt:{price:true,why:false},g:{name:"",limit:"25",people:[],pairs:[],unlocked:false},claims:{},m:metrics()});
+const fresh=()=>({ageOk:false,u13:false,forWho:"me",rel:"",aiSpare:[],name:"",age:"",lean:"",ints:[],notes:"",quiz:{},style:"",budget:"any",items:[],kept:[],have:[],seq:0,round:0,aiRounds:0,view:"start",listName:"",group:false,opt:{price:true,why:false},g:{name:"",limit:"25",people:[],pairs:[],unlocked:false},claims:{},m:metrics()});
 let S=fresh(),sample=null,busy=false,FAM=null;
 try{const raw=localStorage.getItem("wishbook-beta-v1");if(raw){const o=JSON.parse(raw);S=Object.assign(fresh(),o);S.m=Object.assign(metrics(),o.m||{});S.m.pay=Object.assign(metrics().pay,(o.m||{}).pay||{});S.g=Object.assign(fresh().g,o.g||{});S.opt=Object.assign(fresh().opt,o.opt||{})}}catch(e){}
 /* a "used up" note saved under a smaller free limit no longer holds, so let the server decide again */
@@ -1032,8 +1064,8 @@ const newLid=()=>{const a=new Uint8Array(16);crypto.getRandomValues(a);return [.
 function logSend(body){if(!LOG_URL)return Promise.resolve(false);const u=LOG_URL;try{const b=JSON.stringify(body);
   return fetch(u,{method:"POST",body:b,keepalive:b.length<60000,headers:{"content-type":"text/plain"}}).then(r=>r.ok)
     .catch(()=>{try{return !!(navigator.sendBeacon&&navigator.sendBeacon(u,new Blob([b],{type:"text/plain"})))}catch(e){return false}})}catch(e){return Promise.resolve(false)}}
-const logCtx=()=>({fw:S.forWho,age:S.age,lean:S.lean,style:S.style,budget:S.budget,ints:S.ints,quiz:Object.keys(S.quiz).filter(id=>PAIRS.some(p=>p.id===id)).map(id=>id+"="+S.quiz[id]),det:!!String(S.notes||"").trim()});
-const logSrc=i=>i.like?"rec":i.wild?"wild":i.seed?"seed":i.pool?"pool":i.src==="AI pick"?"ai":"starter";
+const logCtx=()=>({fw:S.forWho,rel:S.forWho==="them"?S.rel||"":"",age:S.age,lean:S.lean,style:S.style,budget:S.budget,ints:S.ints,quiz:Object.keys(S.quiz).filter(id=>PAIRS.some(p=>p.id===id)).map(id=>id+"="+S.quiz[id]),det:!!String(S.notes||"").trim()});
+const logSrc=i=>i.like?"rec":i.keeper?"keeper":i.wild?"wild":i.seed?"seed":i.pool?"pool":i.src==="AI pick"?"ai":"starter";
 /* Ideas whose title shares a word with a name or a capitalized word from Details are never logged. */
 const logNames=()=>{const w=new Set(),words=t=>String(t||"").split(/\s+/).forEach(x=>{x=x.toLowerCase().replace(/[^a-z]/g,"");if(x.length>1)w.add(x)});
   String(S.notes||"").replace(/\b[A-Z][a-z]{2,}\b/g,m=>{w.add(m.toLowerCase());return m});words(S.name);((S.g&&S.g.people)||[]).forEach(p=>words(p&&typeof p==="object"?p.name:p));return w};
@@ -1180,18 +1212,22 @@ const BUDGETS=[["25","Under $25"],["75","Up to $75"],["200","Up to $200"],["9999
 const KID_AGES=[["baby","Under 1","Baby"],["toddler","1 to 2","Toddler"],["preschool","3 to 5","Preschooler"],["kid","6 to 12","Kid"]],isKid=a=>KID_AGES.some(k=>k[0]===a);
 const AGES=[["teen","13 to 17","Gen Z or Gen Alpha"],["young","18 to 29","Gen Z"],["adult","30 to 44","Millennial"],["mid","45 to 59","Gen X"],["older","60 and up","Boomer or older"]];
 const LEANS=[["fem","Lean feminine","Jewelry, makeup and the like can show up"],["masc","Lean masculine","Beard care, cologne and the like can show up"],["neutral","Keep it neutral","Everyday ideas for anyone"]];
-const STEPS=["who","age","lean",...PAIRS.map(p=>p.id),"ints","style","budget","notes"];
+/* "rel" (who they are to you) only shows for someone else; it is skipped for your own list. */
+const RELS=[["dad","Dad"],["mom","Mom"],["partner","Partner"],["brother","Brother"],["sister","Sister"],["friend","Friend"],["coworker","Coworker"],["grandparent","Grandparent"],["kid","My child"]];
+const skipRel=()=>S.forWho!=="them";
+const STEPS=["who","rel","age","lean",...PAIRS.map(p=>p.id),"ints","style","budget","notes"];
 let qi=0;
 /* a quiz answer: 0 or 1 is one side, 2 is Both (counts for both sides) */
 const picks=p=>{const k=S.quiz[p.id];return k===2?p.o:k!=null&&p.o[k]?[p.o[k]]:[]};
 const tasteTags=()=>{const t=[];PAIRS.forEach(p=>picks(p).forEach(o=>t.push(o[1])));return t};
 function seedInts(){const set=new Set(S.ints);PAIRS.forEach(p=>picks(p).forEach(o=>{const n=CAT2INT[o[3]];if(n)set.add(n)}));S.ints=[...set]}
 function renderQuiz(){
-  const id=STEPS[qi];$("#qbar").style.width=Math.round(qi/STEPS.length*100)+"%";$("#qstep").textContent=(qi+1)+" of "+STEPS.length;
+  const id=STEPS[qi];$("#qbar").style.width=Math.round(qi/STEPS.length*100)+"%";{const sk=skipRel()?1:0,ri=STEPS.indexOf("rel");$("#qstep").textContent=(qi+1-(sk&&qi>ri?1:0))+" of "+(STEPS.length-sk)}
   $("#qBack").hidden=qi===0;let h="";
   if(id==="who"){h=`<h2 class="qq">Who's this list for?</h2><p class="qsub">A few quick taps and Wishwell learns their taste.</p>
    <div class="pair"><button type="button" class="opt" style="background:var(--teal)" data-who="me" aria-pressed="${S.forWho==="me"}">Me<small>Make my own wishlist</small></button><button type="button" class="opt" style="background:var(--navy)" data-who="them" aria-pressed="${S.forWho==="them"}">Someone else<small>Find gifts for them</small></button></div>
    <label class="field" style="max-width:720px"><span>${S.forWho==="me"?"Your":"Their"} first name <span class="muted small">(optional)</span></span><input type="text" id="qName" maxlength="30" autocomplete="off" value="${esc(S.name)}" placeholder="Sam"></label>`}
+  else if(id==="rel"){h=`<h2 class="qq">Who are they to you?</h2><p class="qsub">Optional. Ideas for a dad and a coworker are pretty different.</p><div class="tiles">${RELS.map(([v,n])=>`<button type="button" class="tile" data-rel="${v}" aria-pressed="${S.rel===v}">${esc(n)}</button>`).join("")}</div><button type="button" class="neither" data-rel="">Skip</button>`}
   else if(id==="age"){const me=S.forWho==="me";h=`<h2 class="qq">${me?"How old are you?":"About how old are they?"}</h2><p class="qsub">Optional. It helps the first ideas fit the stage of life.</p><div class="tiles">${(me?AGES:[...KID_AGES,...AGES]).map(([v,n,d])=>`<button type="button" class="tile" data-age="${v}" aria-pressed="${S.age===v}">${esc(n)}<small>${esc(d)}</small></button>`).join("")}</div><button type="button" class="neither" data-age="">Skip</button>`}
   else if(id==="lean"){h=`<h2 class="qq">Lean any ideas by gender?</h2><p class="qsub">Optional. Most ideas are for anyone either way.</p><div class="tiles">${LEANS.map(([v,n,d])=>`<button type="button" class="tile" data-lean="${v}" aria-pressed="${S.lean===v}">${esc(n)}<small>${esc(d)}</small></button>`).join("")}</div><button type="button" class="neither" data-lean="">Skip</button>`}
   else if(PAIRS.some(p=>p.id===id)){const p=PAIRS.find(p=>p.id===id);const cur=S.quiz[id];
@@ -1202,14 +1238,17 @@ function renderQuiz(){
   else{const tags=tasteTags();h=`<h2 class="qq">Anything specific?</h2><p class="qsub">Optional. Hobbies, favorite things, what ${S.forWho==="me"?"you":"they"} already have.</p>${tags.length?`<div class="taste" aria-label="Taste so far">${tags.map(t=>`<span>${esc(t)}</span>`).join("")}</div>`:""}
    <label class="field" style="max-width:720px"><span class="small muted">Details</span><textarea id="qNotes" maxlength="400" placeholder="Loves baking and true crime shows, already has a stand mixer">${esc(S.notes)}</textarea></label>
    <label class="field" style="max-width:720px"><span class="small muted">Already has <span class="muted small">(optional, ideas too close to these are left out)</span></span><input type="text" id="qOwned" maxlength="200" autocomplete="off" value="${esc(S.owned||"")}" placeholder="PS4, two iPads, a stand mixer"></label><button type="button" class="btn primary wide" style="max-width:720px" id="qGo">Fish out my ideas</button>`}
+  if(PAIRS.some(p=>p.id===id)||id==="ints"||id==="style"||id==="budget")h+=`<p style="margin-top:14px"><button type="button" class="btn quiet" data-skipq="1">Show me ideas now</button></p>`;
   $("#qbody").innerHTML=h;
 }
-const qNext=()=>{if(qi<STEPS.length-1){try{window.WWSmart&&WWSmart.orderQuiz()}catch(e){}qi++;save();renderQuiz();window.scrollTo(0,0)}};
+const qNext=()=>{if(qi<STEPS.length-1){try{window.WWSmart&&WWSmart.orderQuiz()}catch(e){}qi++;if(STEPS[qi]==="rel"&&skipRel()&&qi<STEPS.length-1)qi++;save();renderQuiz();window.scrollTo(0,0)}};
 $("#qbody").addEventListener("click",e=>{
   const id=STEPS[qi];const t=e.target;
+  const rl=t.closest("[data-rel]");if(rl){S.rel=rl.dataset.rel;qNext();return}
+  if(t.closest("[data-skipq]")){S.m.quizSkip=(S.m.quizSkip||0)+1;finishQuiz();return}
   const ag=t.closest("[data-age]");if(ag){S.age=ag.dataset.age;qNext();return}
   const ln=t.closest("[data-lean]");if(ln){S.lean=ln.dataset.lean;qNext();return}
-  const who=t.closest("[data-who]");if(who){S.forWho=who.dataset.who;if(S.forWho==="me"&&isKid(S.age))S.age="";const n=$("#qName");if(n)S.name=n.value.trim();qNext();return}
+  const who=t.closest("[data-who]");if(who){S.forWho=who.dataset.who;if(S.forWho==="me")S.rel="";if(S.forWho==="me"&&isKid(S.age))S.age="";const n=$("#qName");if(n)S.name=n.value.trim();qNext();return}
   const k=t.closest("[data-k]");if(k){const v=+k.dataset.k;if(v<0)delete S.quiz[id];else S.quiz[id]=v;S.m.quizTaps=(S.m.quizTaps||0)+1;qNext();return}
   const c=t.closest("#ints .chip");if(c){const n=c.dataset.i;S.ints=S.ints.includes(n)?S.ints.filter(x=>x!==n):[...S.ints,n];c.setAttribute("aria-pressed",S.ints.includes(n));save();return}
   if(t.closest("[data-next]")){qNext();return}
@@ -1218,9 +1257,9 @@ $("#qbody").addEventListener("click",e=>{
   if(t.closest("#qGo")){S.notes=($("#qNotes")?.value||"").trim();S.owned=($("#qOwned")?.value||"").trim();finishQuiz()}
 });
 $("#qbody").addEventListener("input",e=>{if(e.target.id==="qName"){S.name=e.target.value.trim();save()}if(e.target.id==="qNotes"){S.notes=e.target.value;save()}if(e.target.id==="qOwned"){S.owned=e.target.value;save()}});
-$("#qBack").addEventListener("click",()=>{if(qi>0){qi--;renderQuiz()}});
+$("#qBack").addEventListener("click",()=>{if(qi>0){qi--;if(STEPS[qi]==="rel"&&skipRel()&&qi>0)qi--;renderQuiz()}});
 function finishQuiz(){
-  seedInts();
+  seedInts();S.aiSpare=[];
   S.m.quizDone=(S.m.quizDone||0)+1;
   logFlush();try{window.WWSmart&&WWSmart.archive()}catch(e){}S.lid=newLid();
   S.items=S.items.filter(i=>i.status==="kept"||i.status==="have"||i.mine);
@@ -1273,8 +1312,9 @@ const NOTE_MAP=[
 ];
 function signals(){
   const sig=[];const add=(key,w,t,note)=>sig.push({key,w,note,set:new Set(t.split(" ").map(stem))});
-  S.ints.forEach(n=>{const f=INTS.find(x=>x[0]===n);if(f)add(n,2,f[1])});
-  PAIRS.forEach(p=>picks(p).forEach(o=>add(CAT2INT[o[3]]||o[1],3,o[2])));
+  // Interests count more than taste quiz pairs (rule change, Nov 30): ticked interests were kept more.
+  S.ints.forEach(n=>{const f=INTS.find(x=>x[0]===n);if(f)add(n,3,f[1])});
+  PAIRS.forEach(p=>picks(p).forEach(o=>add(CAT2INT[o[3]]||o[1],2,o[2])));
   const nt=" "+S.notes.toLowerCase()+" ";
   NOTE_MAP.forEach(([re,t],i)=>{if(re.test(nt))add("note"+i,6,t,1)});
   nt.split(/[^a-z0-9]+/).filter(x=>x.length>2&&!STOP.has(x)&&!NOTE_MAP.some(([re])=>re.test(" "+x+" "))).forEach(x=>add("word:"+stem(x),4,x,1));
@@ -1323,10 +1363,10 @@ function moreLike(it){
   if(S.view!=="ideas"||S.items.filter(i=>i.like&&(i.round||0)===(it.round||0)).length>=6)return;
   const seen=new Set([...S.items.map(i=>i.title.toLowerCase()),...S.have]);const mb=maxB();const cutP=cutPenalty();const itx=(it.title+" "+(it.search||"")).toLowerCase();const itw=titleWords(it.title);
   let best=null,bv=0;
-  BANK.forEach(b=>{if(seen.has(b[0].toLowerCase())||b[2]>mb||(S.budget==="9999"&&b[3]<150))return;
+  BANK.forEach(b=>{if(seen.has(b[0].toLowerCase())||b[3]>mb||(S.budget==="9999"&&b[3]<150)||lsets().retire.has(ikey(b[0])))return;
     const n=likeScore(it,b);if(n<2)return;const tx=ideaText(b);const bt=[...titleWords(b[0])];if(bt.length&&bt.every(w=>itw.has(w)))return;
     if(GEN_RE.test(tx)&&!GEN_RE.test(itx)&&!((S.lean==="fem"&&FEM_RE.test(tx))||(S.lean==="masc"&&MASC_RE.test(tx))))return;
-    const v=2*n+ageFit(b)-cutP(b)+(CROWD_CAT[b[1]]||0)/2+recScore(b[0],b[1])/2+Math.random();if(v>bv){bv=v;best=b}});
+    const v=2*n+ageFit(b)-cutP(b)+crowdNudge(b)/2+recScore(b[0],b[1])/2+Math.random();if(v>bv){bv=v;best=b}});
   if(!best||bv<3)return;
   const ni=addItem({title:best[0],cat:best[1],lo:best[2],hi:best[3],why:best[5],src:"Starter idea"});
   ni.like=it.title.slice(0,50);ni.round=it.round||0;ni.ord=(it.ord??it.no)+0.5;logAdded(ni,it);
@@ -1336,9 +1376,31 @@ function sinkLike(it){
   S.items.forEach(i=>{if(i.status!=="new"||i.mine||i===it)return;let t=0,c=0;titleWords(i.title).forEach(w=>{if(tw.has(w))t++});choiceWords(i).forEach(w=>{if(cw.has(w))c++});
     if(t>=2||c>=3)i.ord=(i.ord??i.no)+1e6});
 }
-/* Everyone's keeps, stars and cuts so far, by kind of gift (from the shared idea pool, Nov 28, 2026).
-   A light nudge of at most 1.5 points, smoothed so a handful of people can't lock it in. */
-const CROWD_CAT={Science:1.2,Making:0.8,Tech:0.5,Outdoors:0.3,Books:0.3,Room:0.1,Food:-1.4,Gaming:-0.8,Beauty:-0.7,Art:-0.7,Music:-0.6,Style:-0.3,Sports:-0.3};
+/* Learned category scores: how much more or less often each kind of gift is kept where it was shown, smoothed,
+   -1.5 to 1.5 (round log, Nov 30, 2026). The AI service sends fresh scores with saved ideas; the last copy is kept.
+   Also from there: ideas shown 12 or more times and never kept (retired) and ideas people often already have (moved down). */
+const LEARN0={cats:{Room:0.7,Books:0.2,Tech:0.2,Outdoors:-0.3,Art:-0.2,Music:-1.2,Science:-0.7,Food:-0.3,Making:0.1,Style:-0.6,Gaming:0,Sports:-0.7,Other:0.5,Beauty:-0.1,Experiences:0.9},
+ retire:["cozy faux fur throw blanket","space poster","bike bell","custom phone wallet","customized phone case","music journal","personalized cozy throw blanket","diy painting kit","astronomy book","custom phone stand","outdoor bike light","bike helmet","diy mosaic art kit"],
+ low:["wireless earbuds","beard trimmer","bike lock","gaming keyboard","smart water bottle","coffee maker","gaming headset","desk clock","fitness tracker","mini projector","noise canceling headphones","tablet","ergonomic desk chair","portable power bank","indoor herb garden","gaming console"]};
+let LEARN=LEARN0;try{const j=JSON.parse(localStorage.getItem("wishwell-learn")||"null");if(j&&j.cats&&Object.keys(j.cats).length)LEARN=j}catch(e){}
+let LSETS=null;const lsets=()=>LSETS||(LSETS={retire:new Set(LEARN.retire||[]),low:new Set(LEARN.low||[])});
+function learnFrom(d){if(!d||!d.cats||!Object.keys(d.cats).length)return;LEARN={cats:d.cats,retire:Array.isArray(d.retire)?d.retire:[],low:Array.isArray(d.low)?d.low:[]};LSETS=null;try{localStorage.setItem("wishwell-learn",JSON.stringify(LEARN))}catch(e){}}
+const catNudge=c=>+(LEARN.cats||{})[c]||0;
+const ikey=t=>String(t||"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim().slice(0,80);
+/* Broad kinds: a round holds at most one of each (a book light is a light, not a book). Same list as the AI service. */
+const KIND_GROUPS=[["light",/\b(lamps?|lights?|nightlights?|lanterns?)\b/],["blanket",/\b(blankets?|throws?)\b/],["power",/\b(power banks?|chargers?|charging)\b/],
+ ["poster",/\b(posters?|prints?|wall art)\b/],["book",/\b(books?|novels?|box set|cookbooks?)\b/],["journal",/\b(journals?|notebooks?|planners?)\b/],
+ ["mug",/\b(mugs?|tumblers?)\b/],["socks",/\bsocks\b/],["candle",/\bcandles?\b/],["pillow",/\bpillows?\b/],["phone",/\bphone (case|stand|wallet|grip)\b/]];
+const kindGroup=t=>{t=String(t).toLowerCase();for(const [g,re] of KIND_GROUPS)if(re.test(t))return g;return""};
+const roundKinds=()=>new Set(S.items.filter(i=>(i.round||0)===(S.round||0)&&!i.mine).map(i=>kindGroup(i.title)).filter(Boolean));
+/* Lists for a dad or brother, or with a masculine lean: Outdoors and Music were cut most there, so they move down
+   unless the quiz or interests picked them, and the dad, husband and brother starters move up. */
+const menList=()=>S.forWho==="them"&&(S.rel==="dad"||S.rel==="brother")||S.lean==="masc";
+const pickedCat=c=>S.ints.some(i=>i===c)||PAIRS.some(p=>picks(p).some(o=>o[3]===c));
+/* Shared nudges for any idea [title,cat,lo,hi,words]: learned category, retired, often owned, men's lists, cheap ideas at big budgets. */
+function crowdNudge(b){const k=ikey(b[0]),L=lsets();let s=catNudge(b[1]);if(L.retire.has(k))s-=30;if(L.low.has(k))s-=2;
+  if(menList()){if((b[1]==="Outdoors"||b[1]==="Music")&&!pickedCat(b[1]))s-=2;if(/\bdadgift\b/.test(b[4]||""))s+=1.5}
+  const mb=maxB();if(mb>=150&&mb<99999&&b[3]<mb/4)s-=1;return s}
 const ideaWords=b=>new Set((b[4]+" "+b[1]+" "+b[0]).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map(stem));
 const maxB=()=>S.budget==="any"?99999:+S.budget;
 function addItem(o){
@@ -1362,30 +1424,53 @@ const ideaText=b=>(b[0]+" "+b[4]).toLowerCase();
 function bankIdeas(n){
   const seen=new Set([...S.items.map(i=>i.title.toLowerCase()),...S.have]);const sig=signals();const mb=maxB();const cutP=cutPenalty();
   const keptNiche=S.kept.map(byId).some(i=>i&&NICHE_RE.test((i.title+" "+(i.search||"")).toLowerCase()));
-  const pool=BANK.filter(b=>!seen.has(b[0].toLowerCase())&&b[2]<=mb&&(S.budget!=="9999"||b[3]>=150));
+  // The whole price range fits the budget (data review item 6: at $25, 13 of 18 starters cost more).
+  const pool=BANK.filter(b=>!seen.has(b[0].toLowerCase())&&b[3]<=mb&&(S.budget!=="9999"||b[3]>=150)&&!lsets().retire.has(ikey(b[0])));
   const SB={Practical:["Food","Room","Sports","Other"],"Wow factor":["Experiences","Style","Tech"],Cozy:["Room","Food","Books"],"Surprise me":["Experiences","Other","Art"]}[S.style]||[];
   let noteHit=false;
   const scored=pool.map(b=>{const iw=ideaWords(b);const hit=new Map();let note=false;
     sig.forEach(g=>{for(const x of g.set)if(iw.has(x)){hit.set(g.key,Math.max(hit.get(g.key)||0,g.w));if(g.note)note=true;break}});
     let s=0;hit.forEach(w=>s+=w);if(hit.size>1)s+=3*(hit.size-1);if(note){s+=4;noteHit=true}
-    if(SB.includes(b[1]))s+=2;s+=ageFit(b);s-=cutP(b);s+=CROWD_CAT[b[1]]||0;s+=recScore(b[0],b[1]);
+    if(SB.includes(b[1]))s+=2;s+=ageFit(b);s-=cutP(b);s+=crowdNudge(b);s+=recScore(b[0],b[1]);
     {const tx=ideaText(b),asked=note||(b[1]==="Beauty"&&S.ints.some(i=>i==="Beauty"||i==="Self-care"))||(/jewel|necklace|earring|bracelet/.test(tx)&&S.ints.includes("Jewelry"));
      if(GEN_RE.test(tx)){if((S.lean==="fem"&&FEM_RE.test(tx))||(S.lean==="masc"&&MASC_RE.test(tx)))s+=1;else if(!asked)s-=50}
      else if((b[1]==="Science"||NICHE_RE.test(tx))&&!note&&!keptNiche&&!S.ints.some(i=>i==="Tech"||i==="Making"||i==="Space and science"))s-=50}if(S.style==="Wow factor"&&b[3]>=200)s+=1;
     return{b,s:s+Math.random()*(S.style==="Surprise me"?4:1.5)}}).sort((a,b)=>b.s-a.s);
   // a little variety: each extra pick from the same category costs a bit
-  const picks=[],cats={};const left=scored.slice();
-  while(picks.length<n&&left.length){let bi=0,bv=-1e9;left.forEach((x,i)=>{const v=x.s-2*(cats[x.b[1]]||0);if(v>bv){bv=v;bi=i}});const x=left.splice(bi,1)[0];cats[x.b[1]]=(cats[x.b[1]]||0)+1;picks.push(x.b)}
+  const picks=[],cats={};const left=scored.slice(),kinds=roundKinds();
+  while(picks.length<n&&left.length){let bi=0,bv=-1e9;left.forEach((x,i)=>{const v=x.s-2*(cats[x.b[1]]||0);if(v>bv){bv=v;bi=i}});const x=left.splice(bi,1)[0];
+    const g=kindGroup(x.b[0]);if(g&&kinds.has(g))continue;if(g)kinds.add(g);cats[x.b[1]]=(cats[x.b[1]]||0)+1;picks.push(x.b)}
   picks.forEach(b=>addItem({title:b[0],cat:b[1],lo:b[2],hi:b[3],why:b[5],src:"Starter idea"}));
   bankIdeas.noteMiss=!!S.notes.trim()&&!noteHit;
   return picks.length;
 }
+/* One AI call makes a bigger batch. The same rules that rank the starter ideas order it (interests, quiz, what they
+   kept and cut, age, learned category scores), this round shows the best, and the rest wait for the next round, so one
+   AI call serves two rounds (data review items 1 and 2: the shared AI allowance ran out by 7 AM). */
+const AI_BATCH=14;
+function ideaScore(b,sig,cutP){const iw=ideaWords(b);const hit=new Map();let note=false;
+  sig.forEach(g=>{for(const x of g.set)if(iw.has(x)){hit.set(g.key,Math.max(hit.get(g.key)||0,g.w));if(g.note)note=true;break}});
+  let s=0;hit.forEach(w=>s+=w);if(hit.size>1)s+=3*(hit.size-1);if(note)s+=4;return s+ageFit(b)-cutP(b)+crowdNudge(b)+recScore(b[0],b[1])}
+function rankAi(list){const sig=signals(),cutP=cutPenalty(),mb=maxB();
+  const seen=new Set([...S.items.map(i=>i.title.toLowerCase()),...S.have.map(h=>String(h).toLowerCase())]);
+  return (list||[]).filter(o=>o&&o.title&&!seen.has(String(o.title).toLowerCase())&&!(+o.lo>mb)&&!(+o.hi>mb*1.25))
+    .map(o=>({o,s:ideaScore([String(o.title),String(o.category||"Other"),+o.lo||0,+o.hi||0,(o.search||"")+" "+(o.why||"")],sig,cutP)+Math.random()*0.5}))
+    .sort((a,b)=>b.s-a.s).map(x=>x.o)}
+/* Adds up to n ranked AI ideas, one per broad kind; returns how many and the ones left. */
+function addAi(list,n){const kinds=roundKinds(),have=new Set(S.items.map(i=>i.title.toLowerCase()));let c=0;const rest=[];
+  for(const o of list){const t=String(o.title).toLowerCase(),g=kindGroup(o.title);if(have.has(t))continue;
+    if(c>=n||(g&&kinds.has(g))){rest.push(o);continue}have.add(t);if(g)kinds.add(g);
+    const it=addItem({title:o.title,cat:o.category,lo:o.lo,hi:o.hi,why:o.why,search:o.search,src:"AI pick"});if(o.wild===true)it.wild=1;c++}
+  return{c,rest}}
+/* The next round from last round's AI batch, ranked again with what they kept and cut since. No AI call. */
+function spareIdeas(n){const sp=rankAi(S.aiSpare||[]);if(sp.length<Math.min(4,n)){S.aiSpare=[];return 0}const {c,rest}=addAi(sp,n);S.aiSpare=rest;return c}
 async function aiIdeas(n){
+  const ask=AI_BATCH;
   const kept=S.kept.map(byId).filter(i=>i&&i.status==="kept").map(i=>i.title);const top=kept.slice(0,3);
   const cut=S.items.filter(i=>i.status==="cut").map(i=>i.title);
   const seen=[...S.items.map(i=>i.title),...S.have];
   const who=S.forWho==="me"?"the person making the list (a teen or adult)":"someone the user is shopping for";
-  const prompt=`You suggest gift ideas for a wishlist app. Suggest ${n} specific, buyable gifts for ${who}.
+  const prompt=`You suggest gift ideas for a wishlist app. Suggest ${ask} specific, buyable gifts for ${who}.
 Interests: ${S.ints.join(", ")||"none picked"}.
 Taste quiz picks: ${PAIRS.filter(p=>picks(p).length).map(p=>p.q+" "+picks(p).map(o=>o[0]).join(" and ")+(S.quiz[p.id]===2?" (both)":"")).join("; ")||"none"}.
 Gift style: ${S.style||"any"}${S.style==="Surprise me"?" (include a few unexpected picks)":""}.
@@ -1398,10 +1483,10 @@ Do not repeat any of: ${seen.join("; ")||"none"}.
 Mix obvious hits with a few surprising picks that fit the details. Prefer real product types; a brand is fine when it matters. Use typical US prices.
 Use American English. Never use dashes of any kind in text.
 Reply with only a JSON array. Each element: {"title": short name under 50 characters, "category": one of ${Object.keys(CATS).join(", ")}, "lo": low price in whole US dollars, "hi": high price, "why": one reason under 14 words, "search": a store search phrase}.`;
-  const out=await sample.json(prompt,{modelTier:"default",payload:{n,forWho:S.forWho,age:S.age||"",lean:S.lean||"",ints:S.ints,quiz:PAIRS.flatMap(p=>picks(p).map(o=>o[1]+" ("+o[2]+")")),style:S.style,notes:(S.notes+(S.owned?" Already has: "+S.owned+".":"")).slice(0,400),budget:S.budget,kept,top,keptAi:keptAiNew(),cut,seen,cats:Object.keys(CATS)}});
+  const out=await sample.json(prompt,{modelTier:"default",payload:{n:ask,forWho:S.forWho,rel:S.forWho==="them"?S.rel||"":"",age:S.age||"",lean:S.lean||"",ints:S.ints,quiz:PAIRS.flatMap(p=>picks(p).map(o=>o[1]+" ("+o[2]+")")),style:S.style,notes:(S.notes+(S.owned?" Already has: "+S.owned+".":"")).slice(0,400),budget:S.budget,kept,top,keptAi:keptAiNew(),cut,seen,cats:Object.keys(CATS)}});
   const arr=Array.isArray(out)?out:(out&&Array.isArray(out.ideas)?out.ideas:[]);
-  const have=new Set(S.items.map(i=>i.title.toLowerCase()));let c=0;
-  arr.forEach(o=>{if(c<n&&o&&o.title&&!have.has(String(o.title).toLowerCase())){have.add(String(o.title).toLowerCase());const it=addItem({title:o.title,cat:o.category,lo:o.lo,hi:o.hi,why:o.why,search:o.search,src:"AI pick"});if(o.wild===true)it.wild=1;c++}});
+  const {c,rest}=addAi(rankAi(arr),n);
+  S.aiSpare=rest.slice(0,12).map(o=>({title:String(o.title),category:o.category,lo:o.lo,hi:o.hi,why:o.why,search:o.search}));
   return c;
 }
 /* AI ideas kept since the last round, so the idea pool counts each keep once */
@@ -1470,18 +1555,23 @@ function detailTopics(){const tx=String(S.notes||"").toLowerCase().replace(/[\u2
     TOPIC_MAP.forEach(([re,w])=>{if(re.test(c))w.forEach(x=>want.add(x))})})});
   if(EASY_RE.test(tx))["easy","voice"].forEach(x=>want.add(x));
   return{want:[...want].slice(0,12),notech:NOTECH_RE.test(tx),avoid:[...avoid].filter(a=>!(S.ints||[]).includes(a)).slice(0,8)}}
-async function poolIdeas(n){
+async function poolIdeas(n,opt){
   if(!AI_ON||n<1)return 0;
   const kept=S.kept.map(byId).filter(i=>i&&!i.mine).map(i=>i.title),cut=S.items.filter(i=>i.status==="cut").map(i=>i.title);
   const ac=window.AbortController?new AbortController():null,tm=setTimeout(()=>ac&&ac.abort(),5000);
   let d;try{const r=await fetch(String(CFG.aiUrl).trim().replace(/\/+$/,"")+"/rank",{method:"POST",headers:aiHeaders(false),signal:ac?ac.signal:undefined,
-    body:JSON.stringify({n,age:S.age||"",lean:S.lean||"",ints:S.ints,quiz:PAIRS.flatMap(p=>picks(p).map(o=>o[2])),budget:S.budget,kept,top:kept.slice(0,3),cut,seen:[...S.items.map(i=>i.title),...S.have].slice(-120),...topicsNow()})});
+    body:JSON.stringify({n,proven:!!(opt&&opt.proven),forWho:S.forWho,rel:S.forWho==="them"?S.rel||"":"",age:S.age||"",lean:S.lean||"",ints:S.ints,quiz:PAIRS.flatMap(p=>picks(p).map(o=>o[2])),budget:S.budget,kept,top:kept.slice(0,3),cut,seen:[...S.items.map(i=>i.title),...S.have].slice(-120),...topicsNow()})});
     if(!r.ok)return 0;d=await r.json()}catch(e){return 0}finally{clearTimeout(tm)}
+  learnFrom(d);
   const have=new Set([...S.items.map(i=>i.title.toLowerCase()),...S.have.map(h=>String(h).toLowerCase())]);let c=0;
   (d&&Array.isArray(d.ideas)?d.ideas:[]).forEach(o=>{if(c>=n||!o||!o.title||have.has(String(o.title).toLowerCase()))return;have.add(String(o.title).toLowerCase());
-    const it=addItem({title:o.title,cat:o.category,lo:o.lo,hi:o.hi,why:o.seed?"Fits your picks":"Fits your picks, and people like you kept it",src:"Starter idea"});if(!o.seed)it.pool=1;c++});
+    const it=addItem({title:o.title,cat:o.category,lo:o.lo,hi:o.hi,why:o.proven?"Lots of people with picks like yours kept this":o.seed?"Fits your picks":"Fits your picks, and people like you kept it",src:"Starter idea"});
+    if(opt&&opt.proven){it.keeper=1;it.ord=it.no-1000}else if(!o.seed)it.pool=1;c++});
   return c;
 }
+/* Ideas many people kept, matched to the quiz: up to 2 lead each round (data review item 1: these were kept about
+   30% of the time against 5% for AI ideas). */
+const keeperIdeas=()=>poolIdeas(2,{proven:true}).catch(()=>0);
 async function getIdeas(){
   if(busy)return;busy=true;S.round=(S.round||0)+1;const mb=$("#moreBtn");mb.disabled=true;
   const msg=$("#msg");msg.innerHTML="";let got=0;
@@ -1490,6 +1580,8 @@ async function getIdeas(){
   /* beta: the phone ranks the saved pool first; the AI only runs when the pool has too few good matches */
   const SM=window.WWSmart&&WWSmart.on()?WWSmart:null;
   if(SM){SM.report();mb.textContent="Matching...";try{got=(await SM.round(8)).got}catch(e){got=0}if(got)S.m.smart=(S.m.smart||0)+1}
+  // Last round's AI batch serves this round when enough of it is left, with no new AI call.
+  if(sample&&!trialOver&&!got){got=spareIdeas(8);if(got)S.m.aiSpare=(S.m.aiSpare||0)+1}
   if(sample&&!trialOver&&!got){
     mb.textContent="Thinking...";msg.innerHTML=`<p class="note">Asking AI for ideas that fit. This takes a few seconds.</p>`;
     const tm=thinkOpen();
@@ -1506,10 +1598,11 @@ async function getIdeas(){
       if(c==="not_granted")sample=null}
     await thinkShow(tm,got?S.items.filter(i=>i.round===S.round&&i.src==="AI pick"):[]);
   }
-  let fill=0;if(SM&&got<4){try{fill=(await SM.round(8-got,{force:true})).got;got+=fill}catch(e){}}
-  if(got<4){try{const p=await poolIdeas(8-got);fill+=p;got+=p}catch(e){}}
+  // Every round has 8 (data review item 10).
+  let fill=0;if(SM&&got<8){try{fill=(await SM.round(8-got,{force:true})).got;got+=fill}catch(e){}}
+  if(got<8){try{const p=await poolIdeas(8-got);fill+=p;got+=p}catch(e){}}
   if(SM)try{SM.after(S.round)}catch(e){}
-  if(got<4&&!isKid(S.age)){const b=bankIdeas(8-got);got+=b;if(!got)msg.innerHTML=`<p class="note">You've seen every starter idea for these interests. Add more details on the Start page.</p>`}
+  if(got<8&&!isKid(S.age)){const b=bankIdeas(8-got);got+=b;if(!got)msg.innerHTML=`<p class="note">You've seen every starter idea for these interests. Add more details on the Start page.</p>`}
   if(!got&&isKid(S.age))msg.innerHTML=`<p class="note">Ideas for young kids need a connection. Check it and tap More ideas.</p>`;
   if(got&&!msg.querySelector(".err"))msg.innerHTML=!sample&&bankIdeas.noteMiss?`<p class="note">None of the starter ideas matched the words in Details, so these come from the quiz. Words like puzzles, camping or coffee match best.</p>`:"";
   if(note)msg.innerHTML=`<p class="note">${note}</p>`;
@@ -1784,8 +1877,15 @@ ${it.why?`<p class="why">${esc(it.why)}</p>`:""}
 <div class="acts"><button type="button" class="btn keep" data-a="keep" data-id="${esc(it.id)}" aria-pressed="${k}">${keepIcon(k)}${k?"Circled":"Circle it"}</button><button type="button" class="btn quiet" data-a="have" data-id="${esc(it.id)}">Have it</button><button type="button" class="btn quiet" data-a="cut" data-id="${esc(it.id)}">Cut</button>${buyLink(it)}${SHOP?`<button type="button" class="btn quiet cmpBtn" data-a="cmp" data-id="${esc(it.id)}">Compare prices</button>`:""}</div>
 <div class="src">${it.like?"More like "+esc(it.like):it.bc?"Because you kept "+esc(it.bc):esc(it.src)}</div></article>`;
 }
+/* From round 2 a short "your shortlist" with Share (data review items 5 and 7: keeps drop each round, half the lists
+   stop after one, and almost nobody shared). From round 3 it asks them to share before more ideas. */
+function shortBox(){const el=$("#shortBox");if(!el)return;const k=S.kept.map(byId).filter(Boolean),r=S.round||0;
+  if(r<2||S.view!=="ideas"){el.hidden=true;return}
+  if(!k.length){el.hidden=r<3;el.innerHTML=`<p>Circle the ones you like. The next ideas follow what you circle.</p>`;return}
+  const names=k.slice(0,3).map(i=>esc(i.title)).join(", ")+(k.length>3?` and ${k.length-3} more`:"");
+  el.hidden=false;el.innerHTML=`<p><b>Your shortlist (${k.length}):</b> ${names}</p><button type="button" class="btn${r>=3?" primary":""}" data-go="share">${r>=3?"Done? Share your list":"Share my list"}</button>`}
 function render(){
-  syncKept();
+  syncKept();shortBox();
   const vis=S.items.filter(i=>i.status!=="cut"&&i.status!=="have").sort((a,b)=>(b.round||0)-(a.round||0)||(a.ord??a.no)-(b.ord??b.no));
   $("#ideaGrid").innerHTML=vis.length?vis.map(card).join(""):`<div class="empty">No ideas yet. Tap More ideas.</div>`;
   const cut=S.items.filter(i=>i.status==="cut");$("#cutN").textContent=cut.length;$("#cutBox").hidden=!cut.length;
