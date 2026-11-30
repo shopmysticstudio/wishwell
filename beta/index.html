@@ -1581,7 +1581,9 @@ async function getIdeas(){
   const SM=window.WWSmart&&WWSmart.on()?WWSmart:null;
   if(SM){SM.report();mb.textContent="Matching...";try{got=(await SM.round(8)).got}catch(e){got=0}if(got)S.m.smart=(S.m.smart||0)+1}
   // Last round's AI batch serves this round when enough of it is left, with no new AI call.
-  if(sample&&!trialOver&&!got){got=spareIdeas(8);if(got)S.m.aiSpare=(S.m.aiSpare||0)+1}
+  if(sample&&!trialOver&&!got){got=spareIdeas(8);if(got){S.m.aiSpare=(S.m.aiSpare||0)+1;
+    /* the saved batch needs no AI wait, but the gift map still shows the new ideas landing near you */
+    const tm=thinkOpen();if(tm){mb.textContent="Thinking...";await thinkShow(tm,S.items.filter(i=>i.round===S.round&&i.src==="AI pick"))}}}
   if(sample&&!trialOver&&!got){
     mb.textContent="Thinking...";msg.innerHTML=`<p class="note">Asking AI for ideas that fit. This takes a few seconds.</p>`;
     const tm=thinkOpen();
