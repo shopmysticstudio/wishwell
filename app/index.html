@@ -1028,11 +1028,14 @@ function logAdded(ni,from){
 }
 let logT=0;
 function logLater(){if(LOG_URL){clearTimeout(logT);logT=setTimeout(logFlush,4000)}}
+/* What they tapped on each idea, sent with its outcome (bits: 1 Buy, 2 shared in their list, 4 Compare prices).
+   Same sharing choice and anonymous list id as the rest of the round log; ideas they added themselves are never sent. */
+function tapIdea(it,bit){if(!it||it.mine)return;const t=(it.tp|0)|bit;if(t===(it.tp|0))return;it.tp=t;save();logLater()}
 function logFlush(){
   clearTimeout(logT);if(!LOG_URL)return;const by={};
   S.items.forEach(i=>{if(i.lr==null||!i.ll)return;const k=S.kept.indexOf(i.id);
-    const o=i.status==="kept"?(k>=0&&k<3?"top":"kept"):i.status==="cut"||i.status==="have"?i.status:"none";const rk=i.status==="kept"&&k>=0?k+1:0;const v=o+":"+rk;
-    if(i.lx===v)return;i.lx=v;(by[i.ll]=by[i.ll]||[]).push([i.lr,i.lp,o,rk])});
+    const o=i.status==="kept"?(k>=0&&k<3?"top":"kept"):i.status==="cut"||i.status==="have"?i.status:"none";const rk=i.status==="kept"&&k>=0?k+1:0;const t=(i.tp|0)&7;const v=o+":"+rk+(t?":"+t:"");
+    if(i.lx===v)return;i.lx=v;(by[i.ll]=by[i.ll]||[]).push(t?[i.lr,i.lp,o,rk,t]:[i.lr,i.lp,o,rk])});
   const ids=Object.keys(by);if(!ids.length)return[];const ps=[];
   ids.forEach(lid=>{for(let j=0;j<by[lid].length;j+=200)ps.push(logSend({lid,out:by[lid].slice(j,j+200)}))});
   try{localStorage.setItem("wishbook-v1",JSON.stringify(S))}catch(e){}
@@ -1599,10 +1602,10 @@ function renderShare(){
 }
 $("#listName").addEventListener("input",e=>{S.listName=e.target.value;save();renderShare()});
 [["#optPrice","price"],["#optWhy","why"]].forEach(([s,k])=>$(s).addEventListener("change",e=>{S.opt[k]=e.target.checked;save();renderShare()}));
-$("#linkBtn").addEventListener("click",()=>{if(!S.kept.length){toast("Circle some ideas first");return}S.m.linkCopies++;save();fv("shared");copy(shareLink(),"Link copied. Paste it to family.")});
+$("#linkBtn").addEventListener("click",()=>{if(!S.kept.length){toast("Circle some ideas first");return}S.m.linkCopies++;save();S.kept.forEach(id=>tapIdea(byId(id),2));fv("shared");copy(shareLink(),"Link copied. Paste it to family.")});
 /* copying the list out as text comes with the Holiday Pass; the share link stays free */
 if(!hasPass())$("#copyBtn").textContent="Copy as text (Holiday Pass)";
-$("#copyBtn").addEventListener("click",()=>{if(!hasPass()){openPlans("Copying your list as text comes with the Holiday Pass. Your share link stays free.","holiday");return}if(!S.kept.length){toast("Circle some ideas first");return}S.m.textCopies++;save();fv("shared");copy(shareText(),"Copied. Paste it in a text.")});
+$("#copyBtn").addEventListener("click",()=>{if(!hasPass()){openPlans("Copying your list as text comes with the Holiday Pass. Your share link stays free.","holiday");return}if(!S.kept.length){toast("Circle some ideas first");return}S.m.textCopies++;save();S.kept.forEach(id=>tapIdea(byId(id),2));fv("shared");copy(shareText(),"Copied. Paste it in a text.")});
 $("#famBtn").addEventListener("click",()=>{if(!S.kept.length){toast("Circle some ideas first");return}S.m.previews++;FAM={data:unpackList(packList()),preview:true};show("family")});
 
 /* family view of a shared list */
@@ -1621,7 +1624,7 @@ $("#makeOwn").addEventListener("click",()=>{S.m.makeOwn++;FAM=null;try{history.r
 $("#famBack").addEventListener("click",()=>{FAM=null;show("share")});
 
 /* buy clicks, counted wherever they happen */
-document.addEventListener("click",e=>{const a=e.target.closest("a.buy");if(!a)return;fv("buy");S.m.buy++;if(a.dataset.fam)S.m.famBuy++;save()});
+document.addEventListener("click",e=>{const a=e.target.closest("a.buy");if(!a)return;if(!a.dataset.fam){const c=a.closest(".acts"),b=c&&c.querySelector("[data-id]");tapIdea(b?byId(b.dataset.id):a.closest("#cmpM")?cmpItem:null,1)}fv("buy");S.m.buy++;if(a.dataset.fam)S.m.famBuy++;save()});
 
 /* group gift exchange */
 function renderGroup(){
@@ -1895,7 +1898,7 @@ function renderCompare(){
     +`<a class="btn wide" style="margin-top:12px" href="https://www.google.com/search?tbm=shop&q=${q}" target="_blank" rel="noopener">Compare every store on Google Shopping</a>`
     +`<p class="small muted">Totals are estimates: this item's usual price plus each store's standard shipping rule, checked ${RULES_CHECKED}. Sales tax isn't included. Each store shows the exact total in the cart before you pay. Live prices aren't on yet.</p>`;
 }
-function openCompare(it){cmpItem=it;renderCompare();loadShared();$("#cmpM").hidden=false;$("#cmpClose").focus()}
+function openCompare(it){cmpItem=it;tapIdea(it,4);renderCompare();loadShared();$("#cmpM").hidden=false;$("#cmpClose").focus()}
 if(SHOP){
   $("#cmpClose").addEventListener("click",()=>{$("#cmpM").hidden=true;cmpItem=null});
   $("#cmpM").addEventListener("click",e=>{if(e.target.id==="cmpM"){$("#cmpM").hidden=true;cmpItem=null}});
