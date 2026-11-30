@@ -249,7 +249,7 @@ footer{max-width:1100px;margin:0 auto;padding:10px max(5vw,16px) 30px;font-size:
   <div class="row" style="margin:18px 0"><button class="btn primary" type="button" id="moreBtn">More ideas</button><button class="btn" type="button" data-go="rank">Rank my keepers</button><a class="btn" href="map/index.html" id="mapBtn" style="display:inline-flex;align-items:center;text-decoration:none;color:inherit">Gift map</a></div>
   <details id="cutBox"><summary>Cut items (<span id="cutN">0</span>)</summary><div class="cutlist" id="cutList"></div></details>
   <details id="haveBox"><summary>Already have (<span id="haveN">0</span>)</summary><div class="cutlist" id="haveList"></div></details>
-  <label class="small muted trackT"><input type="checkbox" id="trackT" checked> Help improve ideas by sending anonymous choices (no name, email or Details)</label>
+  <label class="small muted trackT"><input type="checkbox" id="trackT" checked> Help improve ideas by sending anonymous choices and app steps (no name, email or Details)</label>
   <label class="small muted trackT" id="buzzLine" hidden><input type="checkbox" id="buzzT" checked> Vibrate when circling and cutting</label>
   <label class="small muted trackT" id="helpLine" hidden><input type="checkbox" id="helpT" checked> Help improve Wishwell: while the app is open, this phone sorts public gift ideas into interests and sends back only that sorting (nothing about you or your lists)</label>
 </section>
@@ -380,7 +380,46 @@ function logRound(){
   const its=S.items.filter(i=>(i.round||0)===r&&!i.mine&&(i.src==="AI pick"||i.src==="Starter idea")&&i.lr==null).slice(0,24);if(!its.length)return;
   its.forEach((i,k)=>{i.ll=S.lid;i.lr=r;i.lp=k;i.lx="none:0"});
   logSend({lid:S.lid,r,s:"app",src:logSrc(its),ctx:logCtx(),ideas:its.map(logIdea)});
+  fv("list",S.lid);
 }
+/* Visit steps (the funnel), the same as on the web: which steps this install reached (opened the app, started a
+   list, got round 1, circled or cut, circled one, got round 2, shared, tapped a pass), which Play Store link brought
+   the install (Google Play's install referrer, utm tags only), the app version, phone or tablet, and rough time
+   with the app on screen. Uses its own random install id ("wishwell-fv", deleted with the app's data), not the
+   pass-key device id, and never a name, email, Details or key. Each list's id goes once with a "list" step,
+   which ties that list's anonymous round log to this install. Same switch as the round log; nothing before the
+   age check and nothing for under-13s. */
+const FV_URL=AI_BASE?AI_BASE+"/f":"";
+let FV={};try{FV=JSON.parse(localStorage.getItem("wishwell-fv")||"{}")||{}}catch(e){FV={}}
+if(!/^[0-9a-f]{32}$/.test(FV.v||""))FV={v:newLid()};FV.s=FV.s&&typeof FV.s==="object"?FV.s:{};FV.t=+FV.t||0;FV.ls=Array.isArray(FV.ls)?FV.ls.slice(-100):[];
+const fvSave=()=>{try{localStorage.setItem("wishwell-fv",JSON.stringify(FV))}catch(e){}};
+let fvSrcP=null;
+function fvSrc(){
+  if(fvSrcP)return fvSrcP;
+  fvSrcP=(async()=>{let o=null;try{o=JSON.parse(localStorage.getItem("wishwell-src")||"null")}catch(e){}
+    const x=NATIVE?await nat("install",{},4000).catch(()=>null):null;
+    if(!o||typeof o!=="object"){o={r:"",us:"",um:"",uc:""};
+      if(x){const q=new URLSearchParams(String(x.ref||"")),t=k=>String(q.get(k)||"").replace(/[^\w .:+-]/g,"").slice(0,60);
+        o={r:x.ref?"play.google.com":"",us:t("utm_source"),um:t("utm_medium"),uc:t("utm_campaign")};
+        try{localStorage.setItem("wishwell-src",JSON.stringify(o))}catch(e){}}}
+    return Object.assign({},o,{av:x&&x.ver?String(x.ver).slice(0,20):"",d:x&&x.tablet?"tablet":"phone"})})();
+  fvSrcP.catch(()=>{fvSrcP=null});return fvSrcP;
+}
+let fvAt=Date.now(),fvOn=document.visibilityState!=="hidden",fvSentT=-1;
+const fvTick=()=>{const n=Date.now();if(fvOn)FV.t+=Math.min(900,Math.max(0,(n-fvAt)/1000));fvAt=n};
+async function fv(step,lid){
+  if(!FV_URL||!logOn()||!S.ageOk||S.u13)return;
+  if(step==="list"){if(!lid||FV.ls.includes(lid))return;FV.ls.push(lid);FV.ls=FV.ls.slice(-100)}
+  else if(step!=="landed"&&step!=="time"){if(FV.s[step])return;FV.s[step]=1}
+  fvTick();if(step==="time"){if(Math.round(FV.t)<=fvSentT+4)return}fvSentT=Math.round(FV.t);fvSave();
+  const o=await fvSrc().catch(()=>({r:"",us:"",um:"",uc:"",av:"",d:"phone"}));
+  const b=JSON.stringify({v:FV.v,e:step,l:lid||undefined,sec:Math.round(FV.t),r:o.r||"",us:o.us||"",um:o.um||"",uc:o.uc||"",d:o.d||"phone",w:"app",av:o.av||""});
+  try{fetch(FV_URL,{method:"POST",body:b,keepalive:true,headers:{"content-type":"text/plain"}}).catch(()=>{})}catch(e){}
+}
+let fvLanded=false;
+function fvLand(){if(fvLanded||!FV_URL||!logOn()||!S.ageOk||S.u13)return;fvLanded=true;fv("landed")}
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden"){fv("time");fvOn=false}else{fvAt=Date.now();fvOn=true;fvLanded=false;setTimeout(fvLand,1200)}});
+setTimeout(fvLand,1200);
 let logT=0;
 function logLater(){if(logOn()){clearTimeout(logT);logT=setTimeout(logFlush,4000)}}
 function logFlush(){
@@ -394,7 +433,7 @@ function logFlush(){
    per install, sent only on Share, marked as backfilled, with the same fields as the round log. */
 const pastPicks=()=>S.items.filter(i=>!i.mine&&i.lr==null&&(i.src==="AI pick"||i.src==="Starter idea")&&(i.status==="kept"||i.status==="cut"||i.status==="have"));
 function sharePast(){
-  if(!LOG_URL)return 0;const its=pastPicks();if(!its.length)return 0;const lid=newLid(),by=new Map();
+  if(!LOG_URL)return 0;const its=pastPicks();if(!its.length)return 0;const lid=newLid(),by=new Map();fv("list",lid);
   its.forEach(i=>{const r=Math.min(200,Math.max(1,i.round||1));if(!by.has(r))by.set(r,[]);by.get(r).push(i)});
   by.forEach((list,r)=>{list=list.slice(0,24);list.forEach((i,k)=>{i.ll=lid;i.lr=r;i.lp=k;const [o,rk]=logOut(i);i.lx=o+":"+rk});
     logSend({lid,r,s:"app",src:logSrc(list),bf:1,ctx:logCtx(),ideas:list.map(logIdea),out:list.map(i=>{const [o,rk]=logOut(i);return[r,i.lp,o,rk]})})});
@@ -1602,7 +1641,7 @@ function renderQuiz(){
    <label class="field" style="max-width:720px"><span class="small muted">Details</span><textarea id="qNotes" maxlength="400" placeholder="Bakes on weekends, plays soccer, already has a good speaker">${esc(S.notes)}</textarea></label><button type="button" class="btn primary wide" style="max-width:720px" id="qGo">Fish out my ideas</button>`}
   $("#qbody").innerHTML=h;
 }
-const qNext=()=>{if(qi<STEPS.length-1){qi++;save();renderQuiz();window.scrollTo(0,0)}};
+const qNext=()=>{fv("started");if(qi<STEPS.length-1){qi++;save();renderQuiz();window.scrollTo(0,0)}};
 $("#qbody").addEventListener("click",e=>{
   const id=STEPS[qi];const t=e.target;
   const who=t.closest("[data-who]");if(who){S.forWho=who.dataset.who;if(S.forWho==="me"&&isKid(S.age))S.age="";const n=$("#qName");if(n)S.name=n.value.trim();qNext();return}
@@ -2038,7 +2077,7 @@ async function getIdeas(){
   if(got&&!msg.querySelector(".err"))msg.innerHTML=!aiOn()&&bankIdeas.noteMiss?`<p class="note">None of the starter ideas matched the words in Details, so these come from the quiz. Words like puzzles, camping or coffee match best.</p>`:"";
   if(note)msg.innerHTML=`<p class="note">${note}</p>`;
   await labelBecause();
-  logRound();setAi();busy=false;mb.disabled=false;mb.textContent="More ideas";save();render();
+  logRound();if(got){fv("round1");if(S.round>=2)fv("round2")}setAi();busy=false;mb.disabled=false;mb.textContent="More ideas";save();render();
 }
 $("#moreBtn").addEventListener("click",getIdeas);
 $("#pastYes").addEventListener("click",()=>closePast(true));$("#pastNo").addEventListener("click",()=>closePast(false));
@@ -2074,7 +2113,8 @@ $("#ideaGrid").addEventListener("click",e=>{
   const b=e.target.closest("button[data-a]");const card=e.target.closest(".card[data-id]");
   if(card&&card.classList.contains("out"))return; // already on its way out (double tap)
   const it=byId(b?b.dataset.id:card?card.dataset.id:"");if(!it)return;const a=b?b.dataset.a:"keep";
-  if(a==="keep"){it.status=it.status==="kept"?"new":"kept";if(it.status==="kept"){S.m.circled++;freshId=it.id;circleFx()}syncKept();save();
+  if(a==="keep"||a==="cut"||a==="have")fv("rated");
+  if(a==="keep"){it.status=it.status==="kept"?"new":"kept";if(it.status==="kept"){fv("kept");S.m.circled++;freshId=it.id;circleFx()}syncKept();save();
     if(card)card.outerHTML=cardHtml(it);else render();freshId="";renderCounts();return}
   const gone=()=>{syncKept();save();if(card){card.remove();if(!$("#ideaGrid .card"))$("#ideaGrid").innerHTML=EMPTY_IDEAS;renderBins();renderCounts()}else render()};
   if(a==="cut"){it.status="cut";S.m.cut++;cutFx();toast("Cut. Undo at the bottom of the page.")}
@@ -2156,8 +2196,8 @@ function renderShare(){
 }
 $("#listName").addEventListener("input",e=>{S.listName=e.target.value;save();renderShare()});
 [["#optPrice","price"],["#optWhy","why"]].forEach(([s,k])=>$(s).addEventListener("change",e=>{S.opt[k]=e.target.checked;save();renderShare()}));
-$("#linkBtn").addEventListener("click",()=>{if(!S.kept.length){toast("Circle some ideas first");return}S.m.linkCopies++;save();copy(shareLink(),"Link copied. Paste it to family.")});
-$("#copyBtn").addEventListener("click",()=>{if(!S.kept.length){toast("Circle some ideas first");return}S.m.textCopies++;save();copy(shareText(),"Copied. Paste it in a text.")});
+$("#linkBtn").addEventListener("click",()=>{if(!S.kept.length){toast("Circle some ideas first");return}S.m.linkCopies++;save();fv("shared");copy(shareLink(),"Link copied. Paste it to family.")});
+$("#copyBtn").addEventListener("click",()=>{if(!S.kept.length){toast("Circle some ideas first");return}S.m.textCopies++;save();fv("shared");copy(shareText(),"Copied. Paste it in a text.")});
 $("#famBtn").addEventListener("click",()=>{if(!S.kept.length){toast("Circle some ideas first");return}S.m.previews++;FAM={data:unpackList(packList()),preview:true};show("family")});
 
 /* family view of a shared list */
@@ -2258,7 +2298,7 @@ $("#openPlans").addEventListener("click",()=>openPlans());
 $("#closePlans").addEventListener("click",closePlans);
 $("#plans").addEventListener("click",e=>{if(e.target.id==="plans")closePlans()});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"){if(!$("#plans").hidden)closePlans();$("#copyM").hidden=true}});
-$("#plans").addEventListener("click",e=>{const b=e.target.closest("button[data-pay]");if(!b)return;S.m.pay[b.dataset.pay]=1;save();b.textContent="Noted, thanks";$("#payNote").textContent="Thanks! The passes are coming soon. Your tap is in your test report.";});
+$("#plans").addEventListener("click",e=>{const b=e.target.closest("button[data-pay]");if(!b)return;fv("pass");S.m.pay[b.dataset.pay]=1;save();b.textContent="Noted, thanks";$("#payNote").textContent="Thanks! The passes are coming soon. Your tap is in your test report.";});
 
 /* tester report: counts only, no list contents */
 function report(){
@@ -2382,7 +2422,7 @@ async function stashCurrent(){
 async function openList(o){logFlush();S=Object.assign(fromSaved(o),keepAcross());S.lid=newLid();qi=0;EMB=null;save();renderQuiz();show(S.items.length?"ideas":"start");renderSaved();paintBday()}
 if(NATIVE){
   $("#linkBtn").hidden=true;$("#natShare").hidden=false;$("#bdayBox").hidden=false;$("#savedBox").hidden=false;
-  $("#natShare").addEventListener("click",async()=>{if(!S.kept.length){toast("Circle some ideas first");return}S.m.linkCopies++;save();
+  $("#natShare").addEventListener("click",async()=>{if(!S.kept.length){toast("Circle some ideas first");return}S.m.linkCopies++;save();fv("shared");
     try{await nat("share",{title:listTitle(),text:shareText(),url:shareLink(),dialogTitle:"Share your list"},60000,"Share")}catch(e){copy(shareLink(),"Link copied. Paste it to family.")}});
   $("#newList").addEventListener("click",async()=>{if(!(await stashCurrent()))return;const k=keepAcross();logFlush();S=Object.assign(fresh(),k);S.lid=newLid();qi=0;EMB=null;save();renderQuiz();show("start");renderSaved();paintBday();toast("Saved. New list started.")});
   $("#savedList").addEventListener("click",async e=>{const o=e.target.closest("[data-open]"),d=e.target.closest("[data-del]");

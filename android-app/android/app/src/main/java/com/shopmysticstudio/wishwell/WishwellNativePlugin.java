@@ -6,6 +6,9 @@ import android.os.BatteryManager;
 import android.os.Build;
 import android.os.PowerManager;
 import android.os.Process;
+import com.android.installreferrer.api.InstallReferrerClient;
+import com.android.installreferrer.api.InstallReferrerStateListener;
+import com.android.installreferrer.api.ReferrerDetails;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -402,6 +405,65 @@ public class WishwellNativePlugin extends Plugin {
             r.put("ok", false);
         }
         call.resolve(r);
+    }
+
+    /**
+     * The app's version and, from Google Play's install referrer, the referrer text of the Play Store link that
+     * brought this install (for example "utm_source=tiktok&utm_medium=reel"), plus "tablet" when the screen's
+     * shorter side is 600 dp or more. Used only for the anonymous visit steps. ref is "" when Play has none.
+     */
+    @PluginMethod
+    public void install(PluginCall call) {
+        final JSObject r = new JSObject();
+        final Context c = getContext();
+        try {
+            android.content.pm.PackageInfo pi = c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
+            r.put("ver", pi.versionName);
+            r.put("code", Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode);
+        } catch (Throwable t) {
+            r.put("ver", "");
+        }
+        r.put("tablet", c.getResources().getConfiguration().smallestScreenWidthDp >= 600);
+        r.put("ref", "");
+        final boolean[] done = {false};
+        try {
+            final InstallReferrerClient rc = InstallReferrerClient.newBuilder(c).build();
+            rc.startConnection(new InstallReferrerStateListener() {
+                @Override
+                public void onInstallReferrerSetupFinished(int code) {
+                    synchronized (done) {
+                        if (done[0]) return;
+                        done[0] = true;
+                    }
+                    try {
+                        if (code == InstallReferrerClient.InstallReferrerResponse.OK) {
+                            ReferrerDetails d = rc.getInstallReferrer();
+                            String ref = d.getInstallReferrer();
+                            r.put("ref", ref == null ? "" : ref.length() > 400 ? ref.substring(0, 400) : ref);
+                        }
+                    } catch (Throwable t) {
+                        // No referrer: leave it empty.
+                    }
+                    try { rc.endConnection(); } catch (Throwable t) { }
+                    call.resolve(r);
+                }
+
+                @Override
+                public void onInstallReferrerServiceDisconnected() {
+                    synchronized (done) {
+                        if (done[0]) return;
+                        done[0] = true;
+                    }
+                    call.resolve(r);
+                }
+            });
+        } catch (Throwable t) {
+            synchronized (done) {
+                if (done[0]) return;
+                done[0] = true;
+            }
+            call.resolve(r);
+        }
     }
 
     /**

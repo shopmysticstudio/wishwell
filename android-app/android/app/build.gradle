@@ -73,6 +73,8 @@ dependencies {
     implementation project(':capacitor-android')
     // On-phone idea scoring by meaning (Text Embedder with the Universal Sentence Encoder in assets/models).
     implementation 'com.google.mediapipe:tasks-text:1.2.3'
+    // Which Play Store link or campaign brought the install (utm tags), for the anonymous visit steps.
+    implementation 'com.android.installreferrer:installreferrer:2.2'
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
