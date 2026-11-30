@@ -384,8 +384,7 @@ function logRound(){
 }
 /* Visit steps (the funnel), the same as on the web: which steps this install reached (opened the app, started a
    list, got round 1, circled or cut, circled one, got round 2, shared, tapped a pass), which Play Store link brought
-   the install (Google Play's install referrer, utm tags only), the app version, phone or tablet, and rough time
-   with the app on screen. Uses its own random install id ("wishwell-fv", deleted with the app's data), not the
+   the install (Google Play's install referrer, utm tags only) and rough time with the app on screen. Uses its own random install id ("wishwell-fv", deleted with the app's data), not the
    pass-key device id, and never a name, email, Details or key. Each list's id goes once with a "list" step,
    which ties that list's anonymous round log to this install. Same switch as the round log; nothing before the
    age check and nothing for under-13s. */
@@ -400,9 +399,9 @@ function fvSrc(){
     const x=NATIVE?await nat("install",{},4000).catch(()=>null):null;
     if(!o||typeof o!=="object"){o={r:"",us:"",um:"",uc:""};
       if(x){const q=new URLSearchParams(String(x.ref||"")),t=k=>String(q.get(k)||"").replace(/[^\w .:+-]/g,"").slice(0,60);
-        o={r:x.ref?"play.google.com":"",us:t("utm_source"),um:t("utm_medium"),uc:t("utm_campaign")};
+        o={us:t("utm_source"),um:t("utm_medium"),uc:t("utm_campaign")};
         try{localStorage.setItem("wishwell-src",JSON.stringify(o))}catch(e){}}}
-    return Object.assign({},o,{av:x&&x.ver?String(x.ver).slice(0,20):"",d:x&&x.tablet?"tablet":"phone"})})();
+    return o})();
   fvSrcP.catch(()=>{fvSrcP=null});return fvSrcP;
 }
 let fvAt=Date.now(),fvOn=document.visibilityState!=="hidden",fvSentT=-1;
@@ -412,8 +411,9 @@ async function fv(step,lid){
   if(step==="list"){if(!lid||FV.ls.includes(lid))return;FV.ls.push(lid);FV.ls=FV.ls.slice(-100)}
   else if(step!=="landed"&&step!=="time"){if(FV.s[step])return;FV.s[step]=1}
   fvTick();if(step==="time"){if(Math.round(FV.t)<=fvSentT+4)return}fvSentT=Math.round(FV.t);fvSave();
-  const o=await fvSrc().catch(()=>({r:"",us:"",um:"",uc:"",av:"",d:"phone"}));
-  const b=JSON.stringify({v:FV.v,e:step,l:lid||undefined,sec:Math.round(FV.t),r:o.r||"",us:o.us||"",um:o.um||"",uc:o.uc||"",d:o.d||"phone",w:"app",av:o.av||""});
+  const o=await fvSrc().catch(()=>({us:"",um:"",uc:""}));
+  /* The server fills in the rest: surface "app", device "phone", and source "play" when there are no tags. */
+  const b=JSON.stringify({v:FV.v,e:step,l:step==="list"?lid:undefined,sec:Math.round(FV.t),us:o.us||"",um:o.um||"",uc:o.uc||"",r:""});
   try{fetch(FV_URL,{method:"POST",body:b,keepalive:true,headers:{"content-type":"text/plain"}}).catch(()=>{})}catch(e){}
 }
 let fvLanded=false;
