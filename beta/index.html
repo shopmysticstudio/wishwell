@@ -1430,7 +1430,7 @@ function bankIdeas(n){
   let noteHit=false;
   const scored=pool.map(b=>{const iw=ideaWords(b);const hit=new Map();let note=false;
     sig.forEach(g=>{for(const x of g.set)if(iw.has(x)){hit.set(g.key,Math.max(hit.get(g.key)||0,g.w));if(g.note)note=true;break}});
-    let s=0;hit.forEach(w=>s+=w);if(hit.size>1)s+=3*(hit.size-1);if(note){s+=4;noteHit=true}
+    let s=0;hit.forEach(w=>s+=w);if(hit.size>1)s+=hit.size-1;if(note){s+=4;noteHit=true}
     if(SB.includes(b[1]))s+=2;s+=ageFit(b);s-=cutP(b);s+=crowdNudge(b);s+=recScore(b[0],b[1]);
     {const tx=ideaText(b),asked=note||(b[1]==="Beauty"&&S.ints.some(i=>i==="Beauty"||i==="Self-care"))||(/jewel|necklace|earring|bracelet/.test(tx)&&S.ints.includes("Jewelry"));
      if(GEN_RE.test(tx)){if((S.lean==="fem"&&FEM_RE.test(tx))||(S.lean==="masc"&&MASC_RE.test(tx)))s+=1;else if(!asked)s-=50}
@@ -1450,7 +1450,7 @@ function bankIdeas(n){
 const AI_BATCH=14;
 function ideaScore(b,sig,cutP){const iw=ideaWords(b);const hit=new Map();let note=false;
   sig.forEach(g=>{for(const x of g.set)if(iw.has(x)){hit.set(g.key,Math.max(hit.get(g.key)||0,g.w));if(g.note)note=true;break}});
-  let s=0;hit.forEach(w=>s+=w);if(hit.size>1)s+=3*(hit.size-1);if(note)s+=4;return s+ageFit(b)-cutP(b)+crowdNudge(b)+recScore(b[0],b[1])}
+  let s=0;hit.forEach(w=>s+=w);if(hit.size>1)s+=hit.size-1;if(note)s+=4;return s+ageFit(b)-cutP(b)+crowdNudge(b)+recScore(b[0],b[1])}
 function rankAi(list){const sig=signals(),cutP=cutPenalty(),mb=maxB();
   const seen=new Set([...S.items.map(i=>i.title.toLowerCase()),...S.have.map(h=>String(h).toLowerCase())]);
   return (list||[]).filter(o=>o&&o.title&&!seen.has(String(o.title).toLowerCase())&&!(+o.lo>mb)&&!(+o.hi>mb*1.25))
