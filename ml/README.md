@@ -65,3 +65,25 @@ python3 ml/train.py --rows ../data/rows.txt --profiles ../data/profiles.txt
 
 Neither model beats the current order or rules yet. The learning curve was still flat at about 220
 training rows. Worth retrying at roughly 1,500 or more labeled ideas from 50 or more different people.
+
+## Second run (Nov 29, 2026, about 8:50 PM ET)
+
+840 labeled ideas from 52 people (56 lists; 137 "have" rows left out; 3 copy lists dropped). Lists
+with a browser id from `list_source` are grouped by it (`--people`, lines of `list_id|vid`); only 4
+lists had one yet, since visit steps started that evening. The rest are grouped by quiz answers.
+
+| method | AUC | AUC per person | top-3 hit rate |
+|---|---|---|---|
+| random | 0.51 | 0.55 | 0.49 |
+| display order | 0.52 | 0.55 | 0.55 |
+| current rules | 0.58 | 0.59 | 0.51 |
+| logistic | 0.62 | 0.61 | 0.54 |
+| boosted | 0.63 | 0.57 | 0.52 |
+
+The logistic model edges past the rules (about +0.04 AUC overall, +0.01 per person), and the learning
+curve is still rising (0.55 at 25% of the data to 0.60 at 100%). Too small and too noisy to switch;
+retry once most lists carry a browser id.
+
+`python3 ml/train.py --rows rows.txt --profiles profiles.txt --people people.txt --out /some/dir`
+(export people.txt with `SELECT list_id||'|'||vid FROM list_source;`). The model files in this folder
+are still from the first run.

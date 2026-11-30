@@ -75,15 +75,32 @@ def load(rows_path, prof_path):
     return rows, prof
 
 
-def person_of(prof):
-    """Lists with the same quiz answers and profile are treated as one person."""
+def person_of(prof, vids=None):
+    """Lists made in the same browser (list_source.vid, when known) are one person; other lists with the
+    same quiz answers and profile are treated as one person."""
     sig = {}
     for lid, p in prof.items():
         s = json.dumps([p["for_who"], p["age"], p["lean"], p["style"], p["budget"], sorted(p["ints"]),
                         sorted(p["quiz"].items())])
         sig[lid] = s
     names = {s: "p%d" % i for i, s in enumerate(sorted(set(sig.values())))}
-    return {lid: names[s] for lid, s in sig.items()}
+    vids = vids or {}
+    # A browser id wins; a quiz-answer group that includes a list with a browser id joins that browser.
+    by_sig = {}
+    for lid, s in sig.items():
+        if lid in vids:
+            by_sig.setdefault(s, "v:" + vids[lid])
+    return {lid: ("v:" + vids[lid]) if lid in vids else by_sig.get(s, names[s]) for lid, s in sig.items()}
+
+
+def load_people(path):
+    out = {}
+    if path:
+        for line in open(path, encoding="utf8"):
+            p = line.strip().split("|")
+            if len(p) == 2 and p[0] and p[1]:
+                out[p[0]] = p[1]
+    return out
 
 
 def drop_copies(rows, person):
@@ -273,11 +290,13 @@ def main():
     ap.add_argument("--profiles", required=True)
     ap.add_argument("--rules", default=os.path.join(HERE, "rules.json"))
     ap.add_argument("--out", default=HERE)
+    ap.add_argument("--people", default="", help="list_id|vid lines from list_source (browser ids)")
     a = ap.parse_args()
 
     rows, prof = load(a.rows, a.profiles)
     rules = Rules(a.rules)
-    person = person_of(prof)
+    vids = load_people(a.people)
+    person = person_of(prof, vids)
     rows, dropped = drop_copies(rows, person)
     have = sum(1 for r in rows if r["out"] == "h")
     rows = [r for r in rows if r["out"] in ("k", "t", "c")]
