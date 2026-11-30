@@ -68,6 +68,8 @@ const P = "9".repeat(32), Q = "8".repeat(32);
 assert.equal(await call({ v: P, e: "landed", d: "desktop", w: "web" }, "https://localhost"), 204);
 r = row(P); assert.equal(r.surface, "app"); assert.equal(r.dev, "phone"); assert.equal(r.src, "play");
 await call({ v: Q, e: "list", l: "7".repeat(24), us: "reddit", um: "social", uc: "gifts" }, "https://localhost");
+const T2 = "4".repeat(32); await call({ v: T2, e: "landed", r: "play.google.com", d: "tablet", w: "app", av: "5.1" }, "https://localhost");
+assert.equal(row(T2).src, "play"); assert.equal(row(T2).dev, "tablet"); assert.equal(row(T2).ref, "play.google.com");
 r = row(Q); assert.equal(r.src, "reddit"); assert.equal(r.surface, "app"); assert.equal(sql.prepare("SELECT surface FROM list_source WHERE list_id = ?").get("7".repeat(24)).surface, "app");
 env.APP_FUNNEL = "off"; await call({ v: "6".repeat(32), e: "landed" }, "https://localhost"); assert.equal(row("6".repeat(32)), undefined);
 await call({ v: "5".repeat(32), e: "landed" }); assert.equal(row("5".repeat(32)).surface, "web", "web still on"); delete env.APP_FUNNEL;

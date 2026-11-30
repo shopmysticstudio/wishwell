@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS web_visitors (
   last_day TEXT NOT NULL,
   src TEXT NOT NULL DEFAULT 'direct', ref TEXT NOT NULL DEFAULT '',
   utm_source TEXT NOT NULL DEFAULT '', utm_medium TEXT NOT NULL DEFAULT '', utm_campaign TEXT NOT NULL DEFAULT '',
-  dev TEXT NOT NULL DEFAULT 'desktop',                   -- phone or desktop
+  dev TEXT NOT NULL DEFAULT 'desktop',                   -- phone or desktop (app: phone or tablet)
   surface TEXT NOT NULL DEFAULT 'web',                   -- web or beta
   visits INTEGER NOT NULL DEFAULT 0, lists INTEGER NOT NULL DEFAULT 0,
   landed INTEGER NOT NULL DEFAULT 0, started INTEGER NOT NULL DEFAULT 0, round1 INTEGER NOT NULL DEFAULT 0,

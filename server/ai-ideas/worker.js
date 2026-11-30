@@ -851,11 +851,11 @@ function cleanStep(raw, startHourUtc, fromApp) {
   const us = tag(raw.us), um = tag(raw.um), uc = tag(raw.uc);
   const secs = Math.max(0, Math.min(86400, Math.round(Number(raw.sec) || 0)));
   const dev = raw.d === "phone" ? "phone" : "desktop";
-  // The Android app is always "app" and a phone; its source is the Play install referrer's utm tags, else "play".
+  // The Android app is always "app" (phone or tablet); its source is the Play install referrer's utm tags, else "play". av is ignored.
   const surface = fromApp ? "app" : raw.w === "beta" ? "beta" : "web";
-  const src = fromApp && !us && !ref ? "play" : stepSrc(ref, us);
+  const src = fromApp && !us ? "play" : stepSrc(ref, us);
   const { day, hour } = etNow(startHourUtc);
-  return { vid, step, lid, ref, us, um, uc, src, secs, dev: fromApp ? "phone" : dev, surface, day, hour };
+  return { vid, step, lid, ref, us, um, uc, src, secs, dev: fromApp ? (raw.d === "tablet" ? "tablet" : "phone") : dev, surface, day, hour };
 }
 function stepStatements(db, s) {
   const st = [];
