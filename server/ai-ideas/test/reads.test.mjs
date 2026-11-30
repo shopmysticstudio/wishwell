@@ -41,7 +41,7 @@ sql.exec(`INSERT INTO ideas (key, title, category, lo_sum, hi_sum, shown, kept, 
 // First /rank builds the snapshot and keeps it in KV; the next ones don't read the pool again.
 let [s, b] = await call("/rank", { n: 4, ints: ["Space and science"], budget: "any", age: "teen" }, "");
 assert.equal(s, 200); assert.ok(b.ideas.some(i => i.title === "Beginner telescope"));
-assert.equal(poolReads, 1); assert.ok(store.get("snap:pool:v1"), "snapshot saved in KV");
+assert.equal(poolReads, 1); assert.ok(store.get("snap:pool:v2"), "snapshot saved in KV");
 for (let i = 0; i < 5; i++) await call("/rank", { n: 4, ints: ["Space and science"], budget: "any", age: "teen" }, "");
 [s, b] = await call("/pool", {}); assert.equal(s, 200); assert.ok(b.pool.some(p => p.t === "Glow yo yo")); assert.equal(b.all, undefined, "server-only parts stay home");
 [s, b] = await call("/map", {}, "", "https://localhost"); assert.equal(s, 200); assert.ok(b.pool.some(p => p.k === "glow yo yo"));
@@ -68,7 +68,7 @@ Object.assign(T.SNAP, { d: null, at: 0, built: 0 });
 await call("/rank", { n: 4, ints: ["Space and science"], budget: "any", age: "teen" }, "");
 assert.equal(poolReads, 1);
 // An old snapshot is rebuilt once, in the background, and the old one is served meanwhile.
-const k = JSON.parse(store.get("snap:pool:v1")); k.at -= 7 * 3600e3; store.set("snap:pool:v1", JSON.stringify(k));
+const k = JSON.parse(store.get("snap:pool:v2")); k.at -= 7 * 3600e3; store.set("snap:pool:v2", JSON.stringify(k));
 Object.assign(T.SNAP, { d: null, at: 0, built: 0 });
 assert.ok(store.get("snap:lock"), "a rebuild holds a lock for 5 minutes"); store.delete("snap:lock");   // the lock's time ran out
 [s, b] = await call("/rank", { n: 4, ints: ["Space and science"], budget: "any", age: "teen" }, "");

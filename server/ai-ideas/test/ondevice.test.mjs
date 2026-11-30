@@ -53,13 +53,13 @@ assert.ok(b.f["weather station"]);
 // Server ranking with no AI: a Space fan gets the telescope and weather station, not the power bank.
 [s, b] = await call("/rank", { n: 4, ints: ["Space and science"], budget: "any", age: "teen" });
 assert.equal(s, 200);
-assert.deepEqual(b.ideas.map(i => i.title).sort(), ["Beginner telescope", "Weather station"]);
+{ const t = b.ideas.map(i => i.title); assert.ok(t.includes("Beginner telescope") && t.includes("Weather station") && !t.some(x => /power bank/i.test(x)), t.join()); }
 assert.equal(aiCalls, 0);
 
 // The public site (no beta code) can use /rank too, still with no AI; /pool stays beta only.
 [s, b] = await call("/rank", { n: 4, ints: ["Space and science"], budget: "any", age: "teen" }, "");
 assert.equal(s, 200);
-assert.deepEqual(b.ideas.map(i => i.title).sort(), ["Beginner telescope", "Weather station"]);
+{ const t = b.ideas.map(i => i.title); assert.ok(t.includes("Beginner telescope") && t.includes("Weather station") && !t.some(x => /power bank/i.test(x)), t.join()); }
 assert.equal(aiCalls, 0);
 // Other origins can't.
 { const r = await worker.fetch(new Request("https://w.example/rank", { method: "POST", body: "{}", headers: { Origin: "https://evil.example", "content-type": "application/json" } }), env, { waitUntil() {} });

@@ -103,8 +103,14 @@ const AGES = { baby: "under 1 (a baby; the gift is mostly chosen by the parents,
   mid: "45 to 59 (Gen X)", older: "60 and up (Boomer or older)" };
 const LEANS = { fem: "lean feminine: jewelry, makeup and similar items are welcome",
   masc: "lean masculine: beard care, cologne and similar items are welcome", neutral: "keep it gender neutral" };
+// Who the gift is for, from one quiz tap (data review item 9). Men's lists get their own nudges (item 3).
+const RELS = { dad: "their dad", mom: "their mom", partner: "their partner", brother: "their brother", sister: "their sister",
+  friend: "a friend", coworker: "a coworker", grandparent: "their grandparent", kid: "their child" };
+const MEN_RELS = ["dad", "brother"];
 const BUDGETS = { "25": 25, "75": 75, "200": 200, "9999": Infinity, "any": Infinity };
-const MAX_IDEAS = 10;
+// Up to 16: the site asks for a bigger batch, shows the best few and keeps the rest for its next round,
+// so one AI call serves two rounds (data review, Nov 30).
+const MAX_IDEAS = 16;
 const REWARD_LEVELS = 25;     // Holiday Games levels
 const EXTRA_ASK = 3;          // ask for a few more than needed, since some get filtered out
 const MAX_BODY = 20000;
@@ -185,6 +191,9 @@ function readPayload(raw) {
   return {
     n: Number.isFinite(n) ? Math.min(MAX_IDEAS, Math.max(1, n)) : 8,
     forWho: p.forWho === "them" ? "them" : "me",
+    rel: p.forWho === "them" && Object.prototype.hasOwnProperty.call(RELS, String(p.rel)) ? String(p.rel) : "",
+    // /rank: only ideas many people kept (the "proven keepers" that go first in an AI round).
+    proven: p.proven === true || p.proven === 1,
     age: Object.prototype.hasOwnProperty.call(AGES, String(p.age)) ? String(p.age) : "",
     lean: Object.prototype.hasOwnProperty.call(LEANS, String(p.lean)) ? String(p.lean) : "",
     ints: list(p.ints, 15, 30),
@@ -251,7 +260,7 @@ What they told us, most specific first:
 2. Taste quiz picks: ${q.quiz.join("; ") || "none"}.
 3. Interests they ticked: ${q.ints.join(", ") || "none picked"}.
 4. Gift style: ${q.style || "any"}${q.style === "Surprise me" ? " (a few can be unexpected, but each must still tie to something above)" : ""}.
-Age range: ${q.age ? AGES[q.age] + ". Fit what people that age usually enjoy and use, without stereotypes" : "not given"}.
+${q.rel ? `Who it is for: ${RELS[q.rel]}.\n` : ""}Age range: ${q.age ? AGES[q.age] + ". Fit what people that age usually enjoy and use, without stereotypes" : "not given"}.
 Gender: ${q.lean ? LEANS[q.lean] : "not given, so keep every idea gender neutral"}.
 Budget: ${budgetRule(q.budget)}
 ${q.top && q.top.length ? `Their favorites, at the top of their ranked list (the strongest sign of what they want): ${q.top.join("; ")}.\n` : ""}They kept (want more like these): ${q.kept.join("; ") || "nothing yet"}.
@@ -1026,10 +1035,10 @@ async function codeLimit(env, kind, dev, ip) {
 const LOG_SURFACES = ["web", "beta", "app"], LOG_SOURCES = ["ai", "starter", "mixed"], LOG_OUT = ["none", "kept", "top", "cut", "have"];
 const LOG_STYLES = ["Practical", "Wow factor", "Cozy", "Surprise me"];
 const LOG_TABLES = [
-  "CREATE TABLE IF NOT EXISTS rounds (list_id TEXT NOT NULL, round INTEGER NOT NULL, day TEXT NOT NULL, hour INTEGER NOT NULL, surface TEXT NOT NULL, source TEXT NOT NULL, for_who TEXT NOT NULL DEFAULT '', age TEXT NOT NULL DEFAULT '', lean TEXT NOT NULL DEFAULT '', style TEXT NOT NULL DEFAULT '', budget TEXT NOT NULL DEFAULT '', ints TEXT NOT NULL DEFAULT '[]', quiz TEXT NOT NULL DEFAULT '[]', has_details INTEGER NOT NULL DEFAULT 0, backfill INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (list_id, round))",
+  "CREATE TABLE IF NOT EXISTS rounds (list_id TEXT NOT NULL, round INTEGER NOT NULL, day TEXT NOT NULL, hour INTEGER NOT NULL, surface TEXT NOT NULL, source TEXT NOT NULL, for_who TEXT NOT NULL DEFAULT '', age TEXT NOT NULL DEFAULT '', lean TEXT NOT NULL DEFAULT '', style TEXT NOT NULL DEFAULT '', budget TEXT NOT NULL DEFAULT '', ints TEXT NOT NULL DEFAULT '[]', quiz TEXT NOT NULL DEFAULT '[]', has_details INTEGER NOT NULL DEFAULT 0, backfill INTEGER NOT NULL DEFAULT 0, rel TEXT NOT NULL DEFAULT '', PRIMARY KEY (list_id, round))",
   "CREATE TABLE IF NOT EXISTS round_ideas (list_id TEXT NOT NULL, round INTEGER NOT NULL, pos INTEGER NOT NULL, idea_key TEXT NOT NULL, title TEXT NOT NULL, category TEXT NOT NULL, src TEXT NOT NULL, lo INTEGER NOT NULL DEFAULT 0, hi INTEGER NOT NULL DEFAULT 0, outcome TEXT NOT NULL DEFAULT 'none', rank INTEGER NOT NULL DEFAULT 0, changed_day TEXT NOT NULL DEFAULT '', buy_tap INTEGER NOT NULL DEFAULT 0, share_tap INTEGER NOT NULL DEFAULT 0, cmp_tap INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (list_id, round, pos))"];
 // Per-idea taps (migration 0017), for tables made before them. Each may fail once the column exists; that's fine.
-const LOG_ALTERS = ["ALTER TABLE round_ideas ADD COLUMN buy_tap INTEGER NOT NULL DEFAULT 0", "ALTER TABLE round_ideas ADD COLUMN share_tap INTEGER NOT NULL DEFAULT 0",
+const LOG_ALTERS = ["ALTER TABLE rounds ADD COLUMN rel TEXT NOT NULL DEFAULT ''", "ALTER TABLE round_ideas ADD COLUMN buy_tap INTEGER NOT NULL DEFAULT 0", "ALTER TABLE round_ideas ADD COLUMN share_tap INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE round_ideas ADD COLUMN cmp_tap INTEGER NOT NULL DEFAULT 0"];
 const intIn = (v, a, b) => { const n = Math.floor(Number(v)); return Number.isFinite(n) && n >= a && n <= b ? n : null; };
 function cleanLog(raw) {
@@ -1043,6 +1052,7 @@ function cleanLog(raw) {
     out.round = {
       round: r, surface: LOG_SURFACES.includes(p.s) ? p.s : "web", source: LOG_SOURCES.includes(p.src) ? p.src : "mixed",
       forWho: c.fw === "them" ? "them" : "me",
+      rel: c.fw === "them" && Object.prototype.hasOwnProperty.call(RELS, String(c.rel)) ? String(c.rel) : "",
       age: Object.prototype.hasOwnProperty.call(AGES, String(c.age)) ? String(c.age) : "",
       lean: Object.prototype.hasOwnProperty.call(LEANS, String(c.lean)) ? String(c.lean) : "",
       style: LOG_STYLES.includes(c.style) ? c.style : "",
@@ -1056,7 +1066,7 @@ function cleanLog(raw) {
       const pos = intIn(it && it.p, 0, 23), title = clean(it && it.t, 60);
       if (pos == null || title.length < 2 || brandRe.test(title)) continue;
       out.ideas.push({ pos, key: ideaKey(title), title, cat: CATS.find(x => x === it.c) || "Other",
-        src: ["ai", "starter", "rec", "wild", "pool", "seed"].includes(it.src) ? it.src : "starter", lo: intIn(it.lo, 0, 10000) || 0, hi: intIn(it.hi, 0, 10000) || 0 });
+        src: ["ai", "starter", "rec", "wild", "pool", "seed", "keeper"].includes(it.src) ? it.src : "starter", lo: intIn(it.lo, 0, 10000) || 0, hi: intIn(it.hi, 0, 10000) || 0 });
     }
   }
   for (const u of (Array.isArray(p.out) ? p.out : []).slice(0, 200)) {
@@ -1073,8 +1083,8 @@ function logStatements(db, L, day, hour) {
   const st = [];
   if (L.round) {
     const R = L.round;
-    st.push(db.prepare("INSERT OR IGNORE INTO rounds (list_id, round, day, hour, surface, source, for_who, age, lean, style, budget, ints, quiz, has_details, backfill) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)")
-      .bind(L.lid, R.round, day, hour, R.surface, R.source, R.forWho, R.age, R.lean, R.style, R.budget, R.ints, R.quiz, R.details, R.backfill));
+    st.push(db.prepare("INSERT OR IGNORE INTO rounds (list_id, round, day, hour, surface, source, for_who, age, lean, style, budget, ints, quiz, has_details, backfill, rel) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)")
+      .bind(L.lid, R.round, day, hour, R.surface, R.source, R.forWho, R.age, R.lean, R.style, R.budget, R.ints, R.quiz, R.details, R.backfill, R.rel || ""));
     for (const i of L.ideas) st.push(db.prepare("INSERT OR IGNORE INTO round_ideas (list_id, round, pos, idea_key, title, category, src, lo, hi) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)")
       .bind(L.lid, R.round, i.pos, i.key, i.title, i.cat, i.src, i.lo, i.hi));
   }
@@ -1291,11 +1301,41 @@ async function snapBuild(db) {
   d.all = all;
   d.cuts = (await db.prepare("SELECT title, shown, kept, top, cut FROM ideas WHERE cut >= 2 AND cut >= 2 * (kept + top) ORDER BY cut DESC, shown DESC LIMIT 40").all()).results || [];
   d.cats = (await db.prepare("SELECT category, SUM(kept) + SUM(top) AS pos, SUM(cut) AS neg FROM ideas GROUP BY category").all()).results || [];
+  Object.assign(d, await shownStats(db));
   return d;
 }
+/* What happened to each idea where it was actually shown (the round log, test backfill left out), for
+   /rank (data review, Nov 30):
+   - retire: shown RETIRE_SHOWS or more times and never kept, starred, bought or shared.
+   - low: "already have it" at least twice and more often than kept, so it moves down.
+   - proven: kept or starred at least twice and by at least 1 in 5 who saw it. Two of these lead an AI round.
+   - catScore: learned category scores, how much more or less often each kind of gift is kept than average,
+     smoothed so a small category can't swing far, -1.5 to 1.5. */
+const RETIRE_SHOWS = 12;
+async function shownStats(db) {
+  const rows = (await noTable(db.prepare(`SELECT i.idea_key AS k, COUNT(*) AS n, SUM(i.outcome IN ('kept', 'top')) AS kp, SUM(i.outcome = 'have') AS h,
+      SUM(i.buy_tap) + SUM(i.share_tap) AS t FROM round_ideas i JOIN rounds r ON r.list_id = i.list_id AND r.round = i.round
+    WHERE r.backfill = 0 GROUP BY i.idea_key HAVING (n >= ?1 AND kp = 0 AND t = 0) OR (h >= 2 AND h > kp) OR (kp >= 2 AND kp * 5 >= n)`).bind(RETIRE_SHOWS).all())).results || [];
+  const retire = [], low = [], proven = {};
+  for (const r of rows) {
+    if (r.n >= RETIRE_SHOWS && !r.kp && !r.t) retire.push(r.k);
+    else if (r.h >= 2 && r.h > r.kp) low.push(r.k);
+    else if (r.kp >= 2 && r.kp * 5 >= r.n) proven[r.k] = Math.round(100 * r.kp / r.n) / 100;
+  }
+  const cr = (await noTable(db.prepare(`SELECT i.category AS c, COUNT(*) AS n, SUM(i.outcome IN ('kept', 'top')) AS kp FROM round_ideas i
+    JOIN rounds r ON r.list_id = i.list_id AND r.round = i.round WHERE r.backfill = 0 GROUP BY i.category`).all())).results || [];
+  return { retire, low, proven, catScore: learnCats(cr) };
+}
+function learnCats(rows) {
+  const N = rows.reduce((a, r) => a + r.n, 0), K = rows.reduce((a, r) => a + r.kp, 0), out = {};
+  if (N < 300 || !K) return out;
+  const p = K / N, a = 40;
+  for (const r of rows) if (CATS.includes(r.c)) out[r.c] = Math.round(Math.max(-1.5, Math.min(1.5, 2 * Math.log(((r.kp + a * p) / (r.n + a)) / p))) * 10) / 10;
+  return out;
+}
 // The pool for the phone and the gift map, without the server-only parts.
-const snapPublic = d => { const { all, cuts, cats, ...rest } = d; return rest; };
-const SNAP_KEY = "snap:pool:v1";
+const snapPublic = d => { const { all, cuts, cats, retire, low, proven, catScore, ...rest } = d; return rest; };
+const SNAP_KEY = "snap:pool:v2";   // v2: adds the shown stats (retire, low, proven, catScore)
 const SNAP = { d: null, at: 0, built: 0, down: 0, v: "" };
 // A short hash of what phones get, so the version only changes when the list does.
 function listHash(d) { const t = JSON.stringify(snapPublic(d)); let h = 0x811c9dc5, g = 0x01000193 ^ t.length; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); h = Math.imul(h ^ c, 16777619); g = Math.imul(g ^ c, 2246822519); } return (h >>> 0).toString(36) + (g >>> 0).toString(36); }
@@ -1660,11 +1700,45 @@ const SEED_ROWS = [
   ["Warm touchscreen gloves", "Style", 15, 30, "Style,Tech", "13+"],
   ["Window bird feeder", "Outdoors", 20, 40, "Outdoors,Pets", "13+"],
   ["Monthly flower delivery", "Experiences", 40, 75, "Room setup,Self-care", "18+"],
-  ["Hot cocoa and tea sampler", "Food", 15, 35, "Coffee and tea", "13+"]
+  ["Hot cocoa and tea sampler", "Food", 15, 35, "Coffee and tea", "13+"],
+  // Dads, husbands and brothers (data review item 3): desk, garage, grilling, gadgets and hobby upgrades. "m" marks
+  // them for men's lists, where they get a small lift.
+  ["Grill tool set with case", "Food", 30, 70, "Cooking,Outdoors", "18+", "m"],
+  ["Instant-read meat thermometer", "Food", 15, 40, "Cooking,Tech", "18+", "m"],
+  ["Smoker wood chips sampler", "Food", 15, 35, "Cooking", "18+", "m"],
+  ["Barbecue rub and sauce sampler", "Food", 20, 45, "Cooking", "18+", "m"],
+  ["Knife sharpening kit", "Food", 25, 60, "Cooking", "18+", "m"],
+  ["Hot sauce making kit", "Food", 25, 45, "Cooking", "18+", "m"],
+  ["Pour-over coffee kit", "Food", 25, 60, "Coffee and tea", "18+", "m"],
+  ["Magnetic wristband for screws", "Making", 12, 25, "Making", "18+", "m"],
+  ["Rechargeable work light", "Making", 20, 50, "Making,Cars", "18+", "m"],
+  ["Garage wall storage rack", "Making", 30, 80, "Making,Room setup", "18+", "m"],
+  ["Precision screwdriver set", "Making", 20, 45, "Making,Tech", "13+", "m"],
+  ["Cordless drill and bit set", "Making", 50, 150, "Making", "18+", "m"],
+  ["Model car kit", "Making", 20, 60, "Making,Cars", "13+", "m"],
+  ["Car detailing kit", "Other", 25, 60, "Cars", "18+", "m"],
+  ["Tire inflator with digital gauge", "Tech", 30, 70, "Cars,Tech", "18+", "m"],
+  ["Car trunk organizer", "Other", 20, 45, "Cars", "18+", "m"],
+  ["Desk pad and cable tray set", "Room", 20, 50, "Room setup", "13+", "m"],
+  ["Monitor light bar", "Tech", 30, 60, "Tech,Room setup", "13+", "m"],
+  ["Phone and watch charging dock", "Tech", 25, 60, "Tech,Room setup", "13+", "m"],
+  ["Leather valet tray", "Room", 20, 45, "Room setup,Style", "18+", "m"],
+  ["Pegboard desk organizer", "Room", 25, 60, "Room setup,Making", "13+", "m"],
+  ["Newton's cradle desk toy", "Room", 15, 35, "Room setup,Space and science", "13+", "m"],
+  ["Standing desk converter", "Room", 100, 200, "Room setup", "18+", "m"],
+  ["Label maker", "Tech", 25, 50, "Tech,Room setup", "13+", "m"],
+  ["Smart key finder tags", "Tech", 25, 60, "Tech", "18+", "m"],
+  ["Golf practice putting mat", "Sports", 30, 70, "Sports", "18+", "m"],
+  ["Fishing tackle box starter set", "Outdoors", 25, 60, "Outdoors", "13+", "m"],
+  ["Heated vest", "Style", 60, 150, "Style,Outdoors", "18+", "m"],
+  ["Flannel shirt jacket", "Style", 30, 70, "Style", "18+", "m"],
+  ["Retro game console with classic games", "Gaming", 40, 100, "Gaming", "13+", "m"],
+  ["Wooden chess set", "Gaming", 30, 80, "Puzzles,Gaming", "13+", "m"],
+  ["Illustrated world history book", "Books", 25, 50, "Books", "13+", "m"]
 ];
 const SEED_AGES = { "13+": ["teen", "young", "adult", "mid", "older"], "18+": ["young", "adult", "mid", "older"] };
-const SEEDS = SEED_ROWS.map(([t, c, lo, hi, ints, ages]) => ({ k: ideaKey(t), t, c, lo, hi, shown: 0, kept: 0, top: 0, cut: 0, ints: [],
-  seed: 1, sints: ints.split(","), ages: ages.split(",").flatMap(a => SEED_AGES[a] || [a]) }));
+const SEEDS = SEED_ROWS.map(([t, c, lo, hi, ints, ages, m]) => ({ k: ideaKey(t), t, c, lo, hi, shown: 0, kept: 0, top: 0, cut: 0, ints: [],
+  seed: 1, sints: ints.split(","), ages: ages.split(",").flatMap(a => SEED_AGES[a] || [a]), ...(m ? { men: 1 } : {}) }));
 // The pool with starter ideas added (a saved idea with the same key wins).
 function withSeeds(data) {
   const have = new Set(data.pool.map(p => p.k));
@@ -1688,9 +1762,19 @@ function tagOf(data, p) {
   const v = data.votes && data.votes[p.k];
   return v ? { a: null, i: v, k: "" } : null;
 }
-// What kind of thing an idea is, so a round never holds two of a kind: its kind tag, else its last two title words.
-const kindOf = (t, title) => (t && t.k) || [...titleWords(title)].slice(-2).join(" ");
+// Broad kinds that showed up three at a time (data review item 4: 23% of rounds had 3+ books, lights or 2+ blankets).
+// A round holds at most one of each. Order matters: a book light is a light, not a book.
+const KIND_GROUPS = [["light", /\b(lamps?|lights?|nightlights?|lanterns?)\b/], ["blanket", /\b(blankets?|throws?)\b/], ["power", /\b(power banks?|chargers?|charging)\b/],
+  ["poster", /\b(posters?|prints?|wall art)\b/], ["book", /\b(books?|novels?|box set|cookbooks?)\b/], ["journal", /\b(journals?|notebooks?|planners?)\b/],
+  ["mug", /\b(mugs?|tumblers?)\b/], ["socks", /\bsocks\b/], ["candle", /\bcandles?\b/], ["pillow", /\bpillows?\b/], ["phone", /\bphone (case|stand|wallet|grip)\b/]];
+const kindGroup = title => { const t = String(title).toLowerCase(); for (const [g, re] of KIND_GROUPS) if (re.test(t)) return g; return ""; };
+// What kind of thing an idea is, so a round never holds two of a kind: its broad kind, its kind tag, else its last two title words.
+const kindOf = (t, title) => kindGroup(title) || (t && t.k) || [...titleWords(title)].slice(-2).join(" ");
 function rankPool(data, q, n) {
+  const retire = new Set(data.retire || []), lowSet = new Set(data.low || []), proven = data.proven || {}, catScore = data.catScore || {};
+  // Lists for a dad or brother, or with a masculine lean (item 3): Outdoors and Music were cut most there.
+  const men = MEN_RELS.includes(q.rel) || q.lean === "masc";
+  const picked = c => q.ints.includes(c) || q.quiz.some(x => String(x).toLowerCase().includes(c.toLowerCase()));
   const own = titleWords([q.notes, ...q.quiz, ...q.kept, ...(q.top || [])].join(" "));
   const cutW = (q.cut || []).map(titleWords), seen = new Set([...q.seen, ...q.kept, ...q.cut].map(ideaKey));
   const cutKinds = new Set((q.cut || []).map(c => TAGS[ideaKey(c)]).filter(Boolean).map(t => t.k));
@@ -1702,6 +1786,7 @@ function rankPool(data, q, n) {
   const scored = [];
   for (const p of data.pool) {
     if (seen.has(p.k) || brandRe.test(p.t) || p.lo > maxB || p.hi > maxB || (q.budget === "9999" && p.hi < 150)) continue;
+    if (retire.has(p.k) || (q.proven && !proven[p.k])) continue;
     // Gendered gifts only when the lean (or an interest like Jewelry or Beauty) asks for them, as in the app.
     const low = p.t.toLowerCase();
     if (GEN_RE.test(low) && !((q.lean === "fem" && FEM_RE.test(low)) || (q.lean === "masc" && MASC_RE.test(low)) || (/jewel|necklace|earring|bracelet|ring/.test(low) && q.ints.includes("Jewelry")) || (p.c === "Beauty" && q.ints.some(i => i === "Beauty" || i === "Self-care")))) continue;
@@ -1716,7 +1801,9 @@ function rankPool(data, q, n) {
     const fi = t ? t.i || [] : Array.isArray(f.ints) ? f.ints : [];
     const tw = titleWords(p.t), kw = t && t.k ? titleWords(t.k) : new Set();
     let s = 0;
-    for (const i of q.ints) { if (fi.includes(i)) s += 3; else if (p.ints.includes(i)) s += 0.5; }
+    // Interests count most (rule change, Nov 30). An idea with no tags of its own leans on the interests of
+    // the lists it was made for, a bit more than before, so fresh AI ideas saved to the pool get reused.
+    for (const i of q.ints) { if (fi.includes(i)) s += 3; else if (p.ints.includes(i)) s += t ? 0.5 : 1; }
     for (const i of wantInts) if (fi.includes(i)) s += 2;
     // A specific life stage ("horror fan", "new parent") says more than a broad one ("reader", "traveler").
     for (const l of wantLife) if (t && t.l && t.l.includes(l)) s += BROAD_LIFE.includes(l) ? 1.5 : 4;
@@ -1726,6 +1813,14 @@ function rankPool(data, q, n) {
     if (t && t.k && cutKinds.has(t.k)) s -= 6;
     if (t && t.k && seenKinds.has(t.k)) s -= 1.5;
     s += (p.kept + 2 * p.top - p.cut) / (p.kept + p.top + p.cut + 4);
+    // What happened where people saw it: proven keepers up, "already have it" down, learned category scores.
+    if (proven[p.k]) s += 2 + 4 * proven[p.k];
+    if (lowSet.has(p.k)) s -= 2;
+    s += catScore[p.c] || 0;
+    if (men && (p.c === "Outdoors" || p.c === "Music") && !picked(p.c)) s -= 2;
+    if (men && p.men) s += 1.5;
+    // Big budgets: very cheap ideas move down a little (item 11).
+    if (maxB !== Infinity && maxB >= 150 && p.hi < maxB / 4) s -= 1;
     if (q.age === "teen" && f.age && f.age[1] === 0) s -= 1;
     if (s > 0.5) scored.push([s + Math.random() * 0.3, p, kindOf(t, p.t)]);
   }
@@ -1735,7 +1830,9 @@ function rankPool(data, q, n) {
     if (out.length >= n) break;
     if ((cats[p.c] || 0) >= cap || kinds.has(kind)) continue;
     cats[p.c] = (cats[p.c] || 0) + 1; kinds.add(kind);
-    out.push(p.seed ? { title: p.t, category: p.c, lo: p.lo, hi: p.hi, seed: 1 } : { title: p.t, category: p.c, lo: p.lo, hi: p.hi });
+    const o = p.seed ? { title: p.t, category: p.c, lo: p.lo, hi: p.hi, seed: 1 } : { title: p.t, category: p.c, lo: p.lo, hi: p.hi };
+    if (proven[p.k]) o.proven = 1;
+    out.push(o);
   }
   return out;
 }
@@ -1959,7 +2056,9 @@ export default {
     await readsToday(env, true).catch(() => {});
     if (overStop(env)) return;
     // The nightly jobs, then a fresh pool snapshot with what they added.
-    ctx.waitUntil(gapFill(env).catch(() => {}).then(() => mapFill(env)).catch(() => {})
+    // gapFill's outcome is kept for a day under gap:last (data review fix 13: it had never added an idea).
+    const keep = r => env.KV && env.KV.put("gap:last", JSON.stringify({ at: new Date().toISOString(), ...r }), { expirationTtl: 172800 }).catch(() => {});
+    ctx.waitUntil(gapFill(env).then(keep, e => keep({ error: String(e && e.message || e).slice(0, 200) })).then(() => mapFill(env)).catch(() => {})
       .then(() => snapOn(env) ? snapRefresh(env, true) : null).catch(() => {}).then(() => readsToday(env, true)).catch(() => {}));
   },
 
@@ -2267,7 +2366,10 @@ async function handle(request, env, ctx) {
       const q = readPayload(raw);
       // No snapshot (D1 can't be read yet): the built-in starter ideas alone.
       const snap = await poolSnap(env, later).catch(() => null);
-      return reply({ ideas: rankPool(withSeeds(snap || { pool: [], f: {}, votes: {} }), q, Math.min(12, q.n || 8)) }, 200);
+      const data = withSeeds(snap || { pool: [], f: {}, votes: {} });
+      // Also: learned category scores and which ideas are retired or often owned, so the site ranks its
+      // own AI and starter ideas the same way (it keeps the last copy).
+      return reply({ ideas: rankPool(data, q, Math.min(12, q.n || 8)), cats: data.catScore || {}, retire: (data.retire || []).slice(0, 300), low: (data.low || []).slice(0, 300) }, 200);
     }
 
     /* Beta on-device ranking: /pool downloads the idea pool with its scores and seeds; /findings takes what
@@ -2556,7 +2658,8 @@ async function handle(request, env, ctx) {
       const snap = await poolSnap(env, later).catch(() => null);
       Object.assign(q, await crowdHints(env.DB, q, env, snap, await readsOk(env)));
     }
-    const input = { messages: buildMessages(q), max_tokens: 1200, temperature: 0.7 };
+    // About 110 tokens an idea, plus room for the wrapper; 1,200 for the usual 8 (+3).
+    const input = { messages: buildMessages(q), max_tokens: Math.max(1200, Math.min(2400, 300 + 110 * (q.n + EXTRA_ASK))), temperature: 0.7 };
     // Each model call gets a time limit. When the main model is slow or its reply is unusable,
     // the backup model gets one try, so a round answers in under a minute.
     let main = env.MODEL || DEFAULT_MODEL, backup = env.BACKUP_MODEL || BACKUP_MODEL;
