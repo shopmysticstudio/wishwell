@@ -1847,7 +1847,48 @@ const TAG_AGREE = 2;
 const VOTE_TABLES = ["CREATE TABLE IF NOT EXISTS tag_voters (key TEXT NOT NULL, net TEXT NOT NULL, PRIMARY KEY (key, net))",
   "CREATE TABLE IF NOT EXISTS tag_votes (key TEXT NOT NULL, value TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (key, value))",
   "CREATE TABLE IF NOT EXISTS tag_subs (key TEXT PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0)",
-  "CREATE INDEX IF NOT EXISTS tag_voters_net ON tag_voters (net)"];
+  "CREATE INDEX IF NOT EXISTS tag_voters_net ON tag_voters (net)",
+  "CREATE TABLE IF NOT EXISTS map_votes (key TEXT NOT NULL, voter TEXT NOT NULL, f TEXT NOT NULL, day TEXT NOT NULL, PRIMARY KEY (key, voter))"];
+/* Gift map scores from browsers (Nov 30, Leo: "make 2 agree"). A browser that helps fits its own text model to the
+   ideas the AI already placed on the map, checks itself on ideas it held back, and only then sends map scores for
+   ideas that have none. A score is saved once MAP_AGREE different browsers (a device, or a network when no device
+   id comes) agree: the same ages, and every factor within one step. Saved scores are the average of the agreeing
+   votes, marked model "phones", and the nightly AI job skips them. */
+const MAP_AGREE = 2;
+function cleanMapVote(f) {
+  if (!f || typeof f !== "object" || Array.isArray(f)) return null;
+  const age = Array.isArray(f.age) && f.age.length === 3 ? f.age.map(v => v ? 1 : 0) : null;
+  if (!age || !age.some(Boolean)) return null;
+  const out = { age };
+  for (const k of MAP_FACTORS) { const n = Number(f[k]); if (!Number.isInteger(n) || n < 0 || n > 4) return null; out[k] = n; }
+  out.ints = INTERESTS.filter(i => Array.isArray(f.ints) && f.ints.includes(i)).slice(0, 3);
+  return out;
+}
+const mapAgree = (a, b) => a.age.every((v, i) => v === b.age[i]) && MAP_FACTORS.every(k => Math.abs(a[k] - b[k]) <= 1);
+async function mapVote(db, key, voter, f) {
+  await db.prepare("INSERT INTO map_votes (key, voter, f, day) SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM ideas WHERE key = ?1) ON CONFLICT(key, voter) DO UPDATE SET f = ?3, day = ?4")
+    .bind(key, voter, JSON.stringify(f), today()).run();
+  const all = (((await db.prepare("SELECT voter, f FROM map_votes WHERE key = ?1").bind(key).all()).results) || [])
+    .map(r => { try { return cleanMapVote(JSON.parse(r.f)); } catch (e) { return null; } }).filter(Boolean);
+  const agree = all.filter(o => mapAgree(o, f));
+  if (agree.length < MAP_AGREE) return false;
+  const avg = { age: f.age };
+  for (const k of MAP_FACTORS) avg[k] = Math.round(agree.reduce((a, o) => a + o[k], 0) / agree.length);
+  avg.ints = INTERESTS.filter(i => agree.filter(o => o.ints.includes(i)).length >= MAP_AGREE).slice(0, 3);
+  await db.prepare("INSERT OR IGNORE INTO idea_factors (key, title, category, f, model, day) SELECT key, title, category, ?2, 'phones', ?3 FROM ideas WHERE key = ?1")
+    .bind(key, JSON.stringify(avg), today()).run();
+  return true;
+}
+async function mapVotes(db, raw, voter, max) {
+  let saved = 0;
+  for (const v of (Array.isArray(raw && raw.votes) ? raw.votes : []).slice(0, max)) {
+    const k = ideaKey(v && v.k), f = cleanMapVote(v && v.f);
+    if (!k || !f || TAGS[k]) continue;
+    try { if (await mapVote(db, k, voter, f)) saved++; } catch (e) {}
+  }
+  return saved;
+}
+const voterId = async (net, dev) => (await sha("wishwell-voter:" + net + ":" + (/^[A-Za-z0-9_-]{16,64}$/.test(dev || "") ? dev : ""))).slice(0, 20);
 async function agreedVotes(db) {
   const out = {};
   try {
@@ -2321,6 +2362,7 @@ async function handle(request, env, ctx) {
       }
       const st = voteStatements(env.DB, { votes: fresh }, most);
       if (st.length) await runAll(env.DB, st);
+      await mapVotes(env.DB, { votes }, await voterId(network(ip), request.headers.get("x-device-id")), most);
       return new Response(null, { status: 204, headers: cors });
     }
 
@@ -2403,6 +2445,7 @@ async function handle(request, env, ctx) {
         await runAll(env.DB, VOTE_TABLES.map(q => env.DB.prepare(q)));
         const st = voteStatements(env.DB, raw);
         if (st.length) await runAll(env.DB, st);
+        await mapVotes(env.DB, raw, await voterId(network(ip), request.headers.get("x-device-id")), 12);
         return new Response(null, { status: 204, headers: cors });
       }
       if (path === "/findings") {
