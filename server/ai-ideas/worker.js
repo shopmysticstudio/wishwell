@@ -1027,7 +1027,10 @@ const LOG_SURFACES = ["web", "beta", "app"], LOG_SOURCES = ["ai", "starter", "mi
 const LOG_STYLES = ["Practical", "Wow factor", "Cozy", "Surprise me"];
 const LOG_TABLES = [
   "CREATE TABLE IF NOT EXISTS rounds (list_id TEXT NOT NULL, round INTEGER NOT NULL, day TEXT NOT NULL, hour INTEGER NOT NULL, surface TEXT NOT NULL, source TEXT NOT NULL, for_who TEXT NOT NULL DEFAULT '', age TEXT NOT NULL DEFAULT '', lean TEXT NOT NULL DEFAULT '', style TEXT NOT NULL DEFAULT '', budget TEXT NOT NULL DEFAULT '', ints TEXT NOT NULL DEFAULT '[]', quiz TEXT NOT NULL DEFAULT '[]', has_details INTEGER NOT NULL DEFAULT 0, backfill INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (list_id, round))",
-  "CREATE TABLE IF NOT EXISTS round_ideas (list_id TEXT NOT NULL, round INTEGER NOT NULL, pos INTEGER NOT NULL, idea_key TEXT NOT NULL, title TEXT NOT NULL, category TEXT NOT NULL, src TEXT NOT NULL, lo INTEGER NOT NULL DEFAULT 0, hi INTEGER NOT NULL DEFAULT 0, outcome TEXT NOT NULL DEFAULT 'none', rank INTEGER NOT NULL DEFAULT 0, changed_day TEXT NOT NULL DEFAULT '', PRIMARY KEY (list_id, round, pos))"];
+  "CREATE TABLE IF NOT EXISTS round_ideas (list_id TEXT NOT NULL, round INTEGER NOT NULL, pos INTEGER NOT NULL, idea_key TEXT NOT NULL, title TEXT NOT NULL, category TEXT NOT NULL, src TEXT NOT NULL, lo INTEGER NOT NULL DEFAULT 0, hi INTEGER NOT NULL DEFAULT 0, outcome TEXT NOT NULL DEFAULT 'none', rank INTEGER NOT NULL DEFAULT 0, changed_day TEXT NOT NULL DEFAULT '', buy_tap INTEGER NOT NULL DEFAULT 0, share_tap INTEGER NOT NULL DEFAULT 0, cmp_tap INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (list_id, round, pos))"];
+// Per-idea taps (migration 0017), for tables made before them. Each may fail once the column exists; that's fine.
+const LOG_ALTERS = ["ALTER TABLE round_ideas ADD COLUMN buy_tap INTEGER NOT NULL DEFAULT 0", "ALTER TABLE round_ideas ADD COLUMN share_tap INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE round_ideas ADD COLUMN cmp_tap INTEGER NOT NULL DEFAULT 0"];
 const intIn = (v, a, b) => { const n = Math.floor(Number(v)); return Number.isFinite(n) && n >= a && n <= b ? n : null; };
 function cleanLog(raw) {
   const p = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
@@ -1060,7 +1063,9 @@ function cleanLog(raw) {
     if (!Array.isArray(u)) continue;
     const ur = intIn(u[0], 1, 200), pos = intIn(u[1], 0, 23), o = LOG_OUT.includes(u[2]) ? u[2] : null;
     if (ur == null || pos == null || !o) continue;
-    out.updates.push({ round: ur, pos, outcome: o, rank: intIn(u[3], 0, 500) || 0 });
+    // u[4]: what they tapped on this idea, as bits: 1 Buy, 2 shared it in their list (share link or copy), 4 Compare prices. Older apps send no u[4].
+    const t = intIn(u[4], 0, 7) || 0;
+    out.updates.push({ round: ur, pos, outcome: o, rank: intIn(u[3], 0, 500) || 0, buy: t & 1 ? 1 : 0, share: t & 2 ? 1 : 0, cmp: t & 4 ? 1 : 0 });
   }
   return out.round || out.updates.length ? out : null;
 }
@@ -1073,8 +1078,9 @@ function logStatements(db, L, day, hour) {
     for (const i of L.ideas) st.push(db.prepare("INSERT OR IGNORE INTO round_ideas (list_id, round, pos, idea_key, title, category, src, lo, hi) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)")
       .bind(L.lid, R.round, i.pos, i.key, i.title, i.cat, i.src, i.lo, i.hi));
   }
-  for (const u of L.updates) st.push(db.prepare("UPDATE round_ideas SET outcome = ?1, rank = ?2, changed_day = ?3 WHERE list_id = ?4 AND round = ?5 AND pos = ?6")
-    .bind(u.outcome, u.rank, day, L.lid, u.round, u.pos));
+  // A tap, once made, stays: MAX keeps it even if a later update leaves it out.
+  for (const u of L.updates) st.push(db.prepare("UPDATE round_ideas SET outcome = ?1, rank = ?2, changed_day = ?3, buy_tap = MAX(buy_tap, ?7), share_tap = MAX(share_tap, ?8), cmp_tap = MAX(cmp_tap, ?9) WHERE list_id = ?4 AND round = ?5 AND pos = ?6")
+    .bind(u.outcome, u.rank, day, L.lid, u.round, u.pos, u.buy, u.share, u.cmp));
   return st;
 }
 /* Gift map (beta draft): extra factors per idea, scored by a small AI model in chunks and kept in
@@ -2086,7 +2092,7 @@ async function handle(request, env, ctx) {
       if (!L) return done;
       const { day, hour } = etNow(num(env.TRIAL_DAY_START_HOUR_UTC, 5));
       const go = () => runAll(env.DB, logStatements(env.DB, L, day, hour));
-      later(go().catch(async () => { for (const t of LOG_TABLES) await env.DB.prepare(t).run(); await go(); }));
+      later(go().catch(async () => { for (const t of LOG_TABLES) await env.DB.prepare(t).run(); for (const t of LOG_ALTERS) await env.DB.prepare(t).run().catch(() => {}); await go(); }));
       return done;
     }
     /* /step (/f): the visit funnel, from the website and the Android app (APP_FUNNEL off stops the app's). Same per-network limit as page counts, under its own key;
