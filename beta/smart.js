@@ -527,11 +527,59 @@ async function helpOk() {
   return true;
 }
 let intV = null;
+/* Gift map scores (Nov 30). The text model is fitted to the ideas the AI already placed on the map (a straight-line
+   fit per score), checked on a fifth it held back, and used only if it gets close enough. Its scores go with the
+   tag votes; the server saves one once 2 browsers agree. */
+const MAPF = ["hands", "social", "lasting", "outdoor", "skill"];
+let mapM = null;
+const strHash = t => { let h = 0; for (let i = 0; i < t.length; i++) h = (Math.imul(h, 31) + t.charCodeAt(i)) | 0; return h >>> 0; };
+function solve(A, b) {
+  const n = b.length, M = A.map((r, i) => [...r, b[i]]);
+  for (let c = 0; c < n; c++) {
+    let p = c; for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+    [M[c], M[p]] = [M[p], M[c]]; const d = M[c][c] || 1e-9;
+    for (let r = 0; r < n; r++) if (r !== c) { const k = M[r][c] / d; if (k) for (let j = c; j <= n; j++) M[r][j] -= k * M[c][j]; }
+  }
+  return M.map((r, i) => r[n] / (r[i] || 1e-9));
+}
+// One fit per target on the same inputs: (X'X + lam I) w = X'y, the last input is the constant and isn't shrunk.
+function ridgeAll(X, Ys, lam) {
+  const d = X[0].length, A = Array.from({ length: d }, () => new Float64Array(d));
+  for (const x of X) for (let i = 0; i < d; i++) { const xi = x[i]; if (xi) for (let j = 0; j < d; j++) A[i][j] += xi * x[j]; }
+  for (let i = 0; i < d - 1; i++) A[i][i] += lam;
+  return Ys.map(y => { const b = new Float64Array(d); X.forEach((x, n) => { for (let i = 0; i < d; i++) b[i] += x[i] * y[n]; }); return solve(A.map(r => Array.from(r)), Array.from(b)); });
+}
+const MAPT = [...MAPF, "a0", "a1", "a2"];
+const mapY = (f, t) => t[0] === "a" ? (f.age[+t[1]] ? 1 : 0) : f[t];
+function mapFit() {
+  if (mapM !== null) return mapM;
+  const rows = [];
+  for (const p of W.pool || []) { const f = W.f[p.k], v = W.vec.get(p.k);
+    if (f && v && Array.isArray(f.age) && f.age.length === 3 && MAPF.every(k => Number.isFinite(f[k]))) rows.push({ k: p.k, x: [...v, 1], f }); }
+  if (rows.length < 80) return (mapM = false);
+  const fit = rs => { const w = ridgeAll(rs.map(r => r.x), MAPT.map(t => rs.map(r => mapY(r.f, t))), 3); return Object.fromEntries(MAPT.map((t, i) => [t, w[i]])); };
+  const held = r => strHash(r.k) % 5 === 0, tr = rows.filter(r => !held(r)), te = rows.filter(held);
+  if (tr.length < 60 || te.length < 15) return (mapM = false);
+  const w1 = fit(tr); let err = 0, n = 0, ok = 0;
+  for (const r of te) { const g = mapGuess(w1, r.x); for (const k of MAPF) { err += Math.abs(g[k] - r.f[k]); n++; } if (g.age.every((v, i) => v === (r.f.age[i] ? 1 : 0))) ok++; }
+  const mae = err / n, acc = ok / te.length;
+  mapM = mae <= 0.9 && acc >= 0.6 ? { w: fit(rows), mae, acc } : false;
+  if (DBG) document.getElementById("wwDebug").textContent += "\nmap fit " + rows.length + " ideas, off by " + mae.toFixed(2) + ", ages right " + acc.toFixed(2) + (mapM ? "" : " (not used)");
+  return mapM;
+}
+function mapGuess(w, x) {
+  const pr = t => dot(w[t], x), f = { age: [0, 1, 2].map(i => pr("a" + i) >= 0.5 ? 1 : 0) };
+  if (!f.age.some(Boolean)) f.age = [0, 1, 1];
+  for (const k of MAPF) f[k] = Math.max(0, Math.min(4, Math.round(pr(k))));
+  return f;
+}
 async function helpTag() {
   if (!(await helpOk())) return;
   helpDone = true;
   try {
-    const r = await fetch(BASE + "/tagwork", { method: "POST", headers: { "content-type": "application/json", "x-beta-code": code() }, body: "{}" });
+    const hd = { "content-type": "application/json", "x-beta-code": code() };
+    try { const dv = localStorage.getItem("wishwell-device") || ""; if (/^[A-Za-z0-9_-]{16,64}$/.test(dv)) hd["x-device-id"] = dv; } catch (e) {}
+    const r = await fetch(BASE + "/tagwork", { method: "POST", headers: hd, body: "{}" });
     if (!r.ok) return;
     const items = ((await r.json()).items || []).slice(0, 12);
     if (!intV) intV = INTS.map(i => [i[0], vec(i[0] + ": " + i[1])]).filter(x => x[1]);
@@ -540,15 +588,17 @@ async function helpTag() {
       await new Promise(res => idle(res));
       const v = vec(it.t + ". " + it.c); if (!v) continue;
       const ints = intV.map(([n, iv]) => [n, dot(v, iv)]).filter(x => x[1] >= TH).sort((a, b) => b[1] - a[1]).slice(0, 3).map(x => x[0]);
-      votes.push({ k: it.k, i: ints });
+      const m = mapFit(), f = m ? mapGuess(m.w, [...v, 1]) : null;
+      if (f) f.ints = ints;
+      votes.push(f ? { k: it.k, i: ints, f } : { k: it.k, i: ints });
     }
-    if (votes.length) fetch(BASE + "/tagvotes", { method: "POST", headers: { "content-type": "application/json", "x-beta-code": code() }, body: JSON.stringify({ votes }) }).catch(() => {});
+    if (votes.length) fetch(BASE + "/tagvotes", { method: "POST", headers: hd, body: JSON.stringify({ votes }) }).catch(() => {});
   } catch (e) {}
 }
 function helpSwitch() {
   const line = $("#shareSwLine"); if (!line || $("#wwHelpLine")) return;
   const p = document.createElement("p"); p.className = "small"; p.id = "wwHelpLine";
-  p.innerHTML = '<label><input type="checkbox" id="wwHelp"> Help improve Wishwell on this phone</label> <span class="muted">Now and then, while your phone is idle on Wi-Fi, it sorts a few public gift ideas and sends back only the sorting. Nothing about you or your list.</span>';
+  p.innerHTML = '<label><input type="checkbox" id="wwHelp"> Help improve Wishwell on this phone</label> <span class="muted">Now and then, while your phone is idle on Wi-Fi, it sorts a few public gift ideas and places them on the gift map, and sends back only that. Nothing about you or your list.</span>';
   line.parentNode.insertBefore(p, line.nextSibling);
   const c = $("#wwHelp"); c.checked = helpOn();
   c.addEventListener("change", () => { try { localStorage.setItem(HELP_KEY, c.checked ? "on" : "off"); } catch (e) {} if (c.checked) idle(helpTag); });
