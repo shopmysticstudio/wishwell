@@ -253,8 +253,15 @@ def auc(y, s):
 
 # ---------- training ----------
 
+# The phone model: only what differs between ideas in one round (the same list and round), with no
+# idea-level popularity, so a phone can order a round with nothing to download.
+PHONE = ["cat=" + c for c in CATS] + ["src=" + s for s in SRCS.values()] + [
+    "log_lo", "log_hi", "over_budget", "cat_in_interests", "interest_word_hits", "rule_score"]
+
+
 def make_models():
     return {
+        "phone": lambda: (StandardScaler(), LogisticRegression(C=0.3, max_iter=2000)),
         "logistic": lambda: (StandardScaler(), LogisticRegression(C=0.3, max_iter=2000)),
         "boosted": lambda: (None, HistGradientBoostingClassifier(max_depth=3, max_iter=120, learning_rate=0.05,
                                                                   min_samples_leaf=12, l2_regularization=1.0,
@@ -304,13 +311,15 @@ def main():
     person = person_of(prof, vids)
     rows, dropped = drop_copies(rows, person)
     have = sum(1 for r in rows if r["out"] == "h")
-    rows = [r for r in rows if r["out"] in ("k", "t", "c")]
+    # "b": they tapped Buy or shared the idea (rows exported with the tap rule in README), a stronger yes.
+    rows = [r for r in rows if r["out"] in ("k", "t", "c", "b")]
     for r in rows:
         r["person"] = person[r["list"]]
-        r["y"] = int(r["out"] in ("k", "t"))
-        r["w"] = 2.0 if r["out"] == "t" else 1.0
+        r["y"] = int(r["out"] in ("k", "t", "b"))
+        r["w"] = {"t": 2.0, "b": 3.0}.get(r["out"], 1.0)
     people = sorted({r["person"] for r in rows})
     y = np.array([r["y"] for r in rows]); w = np.array([r["w"] for r in rows])
+    print("buy or share taps: %d" % sum(1 for r in rows if r["out"] == "b"))
     print("rows %d (kept or starred %d, cut %d), %d 'have' rows left out, %d people, %d lists, copies dropped: %s"
           % (len(rows), y.sum(), len(y) - y.sum(), have, len(people), len({r["list"] for r in rows}),
              ", ".join(dropped) or "none"))
@@ -318,6 +327,8 @@ def main():
 
     names = feature_names()
     rule_ix = names.index("rule_score")
+    ph_ix = [names.index(n) for n in PHONE]
+    cols = lambda k, X: X[:, ph_ix] if k == "phone" else X
     specs = make_models()
     held = {k: np.zeros(len(rows)) for k in list(specs) + ["pos", "rules", "random"]}
     rng = np.random.default_rng(0)
@@ -334,10 +345,10 @@ def main():
         held["rules"][te] = Xte[:, rule_ix]
         held["random"][te] = rng.random(len(te))
         for k, spec in specs.items():
-            sc, m = fit(spec, Xtr, y[tr], w[tr])
-            p = predict(sc, m, Xte)
+            sc, m = fit(spec, cols(k, Xtr), y[tr], w[tr])
+            p = predict(sc, m, cols(k, Xte))
             held[k][te] = p
-            if len(set(y[te])) > 1:
+            if k != "phone" and len(set(y[te])) > 1:
                 base = auc(y[te], p)
                 for j, n in enumerate(names):
                     Xp = Xte.copy(); Xp[:, j] = rng.permutation(Xp[:, j])
@@ -377,7 +388,7 @@ def main():
     report["base_rate"] = float(y.mean())
 
     report["importance"] = {}
-    for k in specs:
+    for k in [k for k in specs if k != "phone"]:
         imp = sorted(((sum(v) / len(rows), n) for n, v in perm_drop[k].items()), reverse=True)
         report["importance"][k] = [[n, round(v, 4)] for v, n in imp[:12]]
         print("\n%s: features that matter most (AUC lost when shuffled)" % k)
@@ -405,6 +416,13 @@ def main():
     import joblib
     joblib.dump({"features": names, "model": gb}, os.path.join(a.out, "model_boosted.joblib"))
     json.dump(report, open(os.path.join(a.out, "report.json"), "w"), indent=1)
+    # The phone model as plain weights on the raw features: score = b + sum(w * x).
+    psc, plr = fit(specs["phone"], X[:, ph_ix], y, w)
+    pw = (plr.coef_[0] / psc.scale_).tolist()
+    pb = float(plr.intercept_[0] - (plr.coef_[0] * psc.mean_ / psc.scale_).sum())
+    json.dump({"note": "Wishwell phone model (live test). Trained by ml/train.py.", "features": PHONE,
+               "w": [round(v, 5) for v in pw], "b": round(pb, 5), "trained_rows": len(rows),
+               "trained_people": len(people)}, open(os.path.join(a.out, "model_phone.json"), "w"), indent=1)
     top = sorted(zip(lr.coef_[0], names), key=lambda t: -abs(t[0]))[:10]
     print("\nlogistic weights (scaled), strongest:")
     for c, n in top:

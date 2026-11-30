@@ -1,166 +1,173 @@
 {
- "rows": 948,
- "kept_or_top": 333,
+ "rows": 961,
+ "kept_or_top": 346,
  "cut": 615,
- "have_left_out": 157,
- "people": 57,
+ "have_left_out": 156,
+ "people": 59,
  "copy_lists_dropped": 4,
  "methods": {
   "random": {
-   "auc_pooled": 0.4983275958885715,
-   "auc_mean_per_person": 0.5211852069497408,
-   "top3_hit_rate": 0.4571428571428571,
-   "top3_per_person": 0.4794871794871795,
-   "rounds_scored": 70
+   "auc_pooled": 0.4974011936651158,
+   "auc_mean_per_person": 0.544831883695361,
+   "top3_hit_rate": 0.44,
+   "top3_per_person": 0.47063609467455614,
+   "rounds_scored": 75
   },
   "pos": {
-   "auc_pooled": 0.5097219170389903,
-   "auc_mean_per_person": 0.5184439199659981,
-   "top3_hit_rate": 0.5476190476190477,
-   "top3_per_person": 0.48551282051282046,
-   "rounds_scored": 70
+   "auc_pooled": 0.5136613562667417,
+   "auc_mean_per_person": 0.5247832780367105,
+   "top3_hit_rate": 0.5288888888888887,
+   "top3_per_person": 0.4770956607495069,
+   "rounds_scored": 75
   },
   "rules": {
-   "auc_pooled": 0.5930003173905612,
-   "auc_mean_per_person": 0.5929480405416383,
-   "top3_hit_rate": 0.5333333333333333,
-   "top3_per_person": 0.5297863247863247,
-   "rounds_scored": 70
+   "auc_pooled": 0.5868673339912591,
+   "auc_mean_per_person": 0.5842592591709426,
+   "top3_hit_rate": 0.5111111111111112,
+   "top3_per_person": 0.517102235371466,
+   "rounds_scored": 75
+  },
+  "phone": {
+   "auc_pooled": 0.5908877296865453,
+   "auc_mean_per_person": 0.583877074592426,
+   "top3_hit_rate": 0.48444444444444446,
+   "top3_per_person": 0.5022271531886916,
+   "rounds_scored": 75
   },
   "logistic": {
-   "auc_pooled": 0.6649381088405478,
-   "auc_mean_per_person": 0.5938336043897209,
-   "top3_hit_rate": 0.5428571428571428,
-   "top3_per_person": 0.5331196581196581,
-   "rounds_scored": 70
+   "auc_pooled": 0.6397152121810236,
+   "auc_mean_per_person": 0.5634856914367333,
+   "top3_hit_rate": 0.5199999999999999,
+   "top3_per_person": 0.5042570677186061,
+   "rounds_scored": 75
   },
   "boosted": {
-   "auc_pooled": 0.672408994360214,
-   "auc_mean_per_person": 0.5767011401410308,
-   "top3_hit_rate": 0.5428571428571428,
-   "top3_per_person": 0.5364529914529914,
-   "rounds_scored": 70
+   "auc_pooled": 0.6498002725691996,
+   "auc_mean_per_person": 0.5620489332672816,
+   "top3_hit_rate": 0.5066666666666667,
+   "top3_per_person": 0.5050213675213675,
+   "rounds_scored": 75
   }
  },
- "base_rate": 0.3512658227848101,
+ "base_rate": 0.3600416233090531,
  "importance": {
   "logistic": [
    [
     "cat_pop",
-    0.0821
+    0.0667
    ],
    [
     "cat=Tech",
-    0.0774
-   ],
-   [
-    "cat=Making",
-    0.0466
-   ],
-   [
-    "cat=Outdoors",
-    0.0376
-   ],
-   [
-    "cat=Room",
-    0.0321
-   ],
-   [
-    "src=ai",
-    0.0304
-   ],
-   [
-    "cat=Gaming",
-    0.0217
+    0.0534
    ],
    [
     "cat=Music",
-    0.0216
+    0.0369
    ],
    [
-    "src=crowd",
-    0.0202
+    "cat=Food",
+    0.0348
    ],
    [
-    "cat=Experiences",
+    "src=ai",
+    0.0315
+   ],
+   [
+    "round",
     0.0178
    ],
    [
     "log_hi",
+    0.0167
+   ],
+   [
+    "cat=Making",
     0.0164
    ],
    [
+    "idea_pop",
+    0.0151
+   ],
+   [
+    "src=crowd",
+    0.0135
+   ],
+   [
+    "cat=Other",
+    0.0126
+   ],
+   [
     "rule_score",
-    0.0159
+    0.0116
    ]
   ],
   "boosted": [
    [
-    "rule_score",
-    0.0286
-   ],
-   [
-    "round",
-    0.02
-   ],
-   [
-    "cat=Tech",
-    0.0144
-   ],
-   [
-    "cat_pop",
-    0.0143
-   ],
-   [
-    "log_lo",
-    0.0102
-   ],
-   [
-    "cat=Food",
-    0.0055
-   ],
-   [
     "idea_pop",
-    0.005
-   ],
-   [
-    "idea_seen_by_others",
-    0.0044
-   ],
-   [
-    "pos",
-    0.0042
-   ],
-   [
-    "src=ai",
-    0.0038
-   ],
-   [
-    "cat=Room",
-    0.0034
+    0.0294
    ],
    [
     "pos_rel",
-    0.0025
+    0.0193
+   ],
+   [
+    "rule_score",
+    0.017
+   ],
+   [
+    "cat=Tech",
+    0.016
+   ],
+   [
+    "cat=Gaming",
+    0.0066
+   ],
+   [
+    "cat=Room",
+    0.0055
+   ],
+   [
+    "cat=Sports",
+    0.0024
+   ],
+   [
+    "round",
+    0.0016
+   ],
+   [
+    "cat=Experiences",
+    0.0004
+   ],
+   [
+    "src=crowd",
+    0.0002
+   ],
+   [
+    "cat=Making",
+    0.0001
+   ],
+   [
+    "style=Wow factor",
+    0.0
    ]
   ]
  },
  "learning_curve": {
   "0.25": {
-   "auc": 0.5518066406155298,
-   "train_rows": 229
+   "auc": 0.5374437422662686,
+   "train_rows": 232
   },
   "0.5": {
-   "auc": 0.5783792556968405,
-   "train_rows": 459
+   "auc": 0.56505471730049,
+   "train_rows": 466
   },
   "0.75": {
-   "auc": 0.5792517253737589,
-   "train_rows": 689
+   "auc": 0.5738766583574265,
+   "train_rows": 699
   },
   "1.0": {
-   "auc": 0.5939348856524533,
-   "train_rows": 920
+   "auc": 0.5787413691020233,
+   "train_rows": 932
   }
  }
 }

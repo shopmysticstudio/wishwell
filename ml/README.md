@@ -40,9 +40,10 @@ outside the repo:
 SELECT DISTINCT substr(list_id,1,4)||'|'||for_who||'|'||age||'|'||lean||'|'||style||'|'||budget||'|'||ints||'|'||quiz||'|'||has_details
 FROM rounds WHERE list_id IN (SELECT DISTINCT list_id FROM round_ideas WHERE outcome!='none');
 
--- rows.txt (one line per touched idea)
-SELECT substr(list_id,1,4)||'|'||round||'|'||pos||'|'||category||'|'||substr(src,1,1)||'|'||lo||'|'||hi||'|'||substr(outcome,1,1)||'|'||title
-FROM round_ideas WHERE outcome!='none' ORDER BY list_id, round, pos;
+-- rows.txt (one line per touched idea; "b" = tapped Buy or shared it, counted as a strong keep)
+SELECT substr(list_id,1,4)||'|'||round||'|'||pos||'|'||category||'|'||substr(src,1,1)||'|'||lo||'|'||hi||'|'||
+  (CASE WHEN buy_tap>0 OR share_tap>0 THEN 'b' ELSE substr(outcome,1,1) END)||'|'||title
+FROM round_ideas WHERE outcome!='none' OR buy_tap>0 OR share_tap>0 ORDER BY list_id, round, pos;
 ```
 
 Then:
@@ -119,3 +120,18 @@ Rule variants on the same data (`--multi`, `--int-w`, `--quiz-w`):
 
 `node ml/export_rules.mjs <path to the site's app/index.html>` re-exports the rules; the model files
 here are from this run, with the bonus at 1 (logistic 0.66, boosted 0.67 overall).
+
+## Fourth run (Nov 30, afternoon): Buy taps and a phone model
+
+Buy and share taps now count as keeps with triple weight (10 so far). `model_phone.json` is a small model that
+uses only what differs between ideas in one round, so a phone can order a round with nothing to download.
+961 rows, 59 people:
+
+| method | AUC | top-3 hit | top-3 per person |
+|---|---|---|---|
+| rules | 0.587 | 0.511 | 0.517 |
+| phone model | 0.591 | 0.484 | 0.502 |
+| logistic | 0.640 | 0.520 | 0.504 |
+| boosted | 0.650 | 0.507 | 0.505 |
+
+No model beats the rules at picking a round's top 3 yet, so the live test waits for a retrain that does.
