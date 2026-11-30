@@ -2,7 +2,7 @@
 // app/index.html into ml/rules.json, so ml/train.py scores ideas the same way the app does.
 // Run from the repo root: node ml/export_rules.mjs
 import { readFileSync, writeFileSync } from "node:fs";
-const src = readFileSync("app/index.html", "utf8");
+const src = readFileSync(process.argv[2] || "app/index.html", "utf8");  // or a path to the site's app/index.html
 function grab(name) {
   const i = src.indexOf("const " + name + "=");
   if (i < 0) throw new Error("missing " + name);
@@ -22,7 +22,7 @@ const pairs = val(grab("PAIRS")).map(p => ({ id: p.id, o: p.o.map(o => ({ words:
 const out = {
   note: "Copied from app/index.html by ml/export_rules.mjs. Do not edit by hand.",
   ints: val(grab("INTS")), pairs, cat2int: val(grab("CAT2INT")),
-  crowd_cat: val(grab("CROWD_CAT")), age_fit: val(grab("AGE_FIT")),
+  crowd_cat: src.includes("const CROWD_CAT=") ? val(grab("CROWD_CAT")) : val(grab("LEARN0")).cats, age_fit: val(grab("AGE_FIT")),
   niche_re: re(grab("NICHE_RE")), gen_re: re(grab("GEN_RE")), fem_re: re(grab("FEM_RE")), masc_re: re(grab("MASC_RE")),
   style_bonus: { Practical: ["Food", "Room", "Sports", "Other"], "Wow factor": ["Experiences", "Style", "Tech"], Cozy: ["Room", "Food", "Books"], "Surprise me": ["Experiences", "Other", "Art"] }
 };

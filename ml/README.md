@@ -87,3 +87,35 @@ retry once most lists carry a browser id.
 `python3 ml/train.py --rows rows.txt --profiles profiles.txt --people people.txt --out /some/dir`
 (export people.txt with `SELECT list_id||'|'||vid FROM list_source;`). The model files in this folder
 are still from the first run.
+
+## Third run (Nov 30, 2026, about 10:50 AM ET)
+
+948 labeled ideas from 57 people (61 lists; 157 "have" rows left out; 4 copy lists dropped). 23 lists
+carry a browser id. The rule baseline now matches the site after the Nov 30 changes (`rules.json`
+re-exported from the site's `app/index.html`: interests weigh 3, quiz pairs 2, learned category scores
+in place of the old crowd nudges). The learned category scores were fit on this same log, so the rules
+row is a little optimistic.
+
+| method | AUC | AUC per person | top-3 hit rate |
+|---|---|---|---|
+| random | 0.50 | 0.52 | 0.46 |
+| display order | 0.51 | 0.52 | 0.55 |
+| current rules | 0.59 | 0.59 | 0.54 |
+| logistic | 0.66 | 0.60 | 0.55 |
+| boosted | 0.67 | 0.57 | 0.53 |
+
+The logistic model now leads the rules by about 0.07 AUC overall but only 0.01 per person, and the
+learning curve is still rising (0.55 at 25% to 0.59 at 100%). Not switched.
+
+Rule variants on the same data (`--multi`, `--int-w`, `--quiz-w`):
+
+| rule variant | AUC | AUC per person |
+|---|---|---|
+| bonus per extra match 0 | 0.595 | 0.604 |
+| bonus 1 (live since Nov 30) | 0.593 | 0.593 |
+| bonus 3 (before) | 0.591 | 0.588 |
+| bonus 6 | 0.591 | 0.588 |
+| old weights (interests 2, quiz 3) | 0.583 | 0.597 |
+
+`node ml/export_rules.mjs <path to the site's app/index.html>` re-exports the rules; the model files
+here are from this run, with the bonus at 1 (logistic 0.66, boosted 0.67 overall).

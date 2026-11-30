@@ -121,8 +121,10 @@ def drop_copies(rows, person):
 # ---------- the app's current rule score ----------
 
 class Rules:
-    def __init__(self, path):
+    def __init__(self, path, int_w=3, quiz_w=2, multi=3):
         j = json.load(open(path, encoding="utf8"))
+        # Weights as in the app: a ticked interest, a quiz pair word, and the bonus per extra matched signal.
+        self.int_w, self.quiz_w, self.multi = int_w, quiz_w, multi
         self.ints = {n: words(t) for n, t in j["ints"]}
         self.pairs = j["pairs"]
         self.cat2int = j["cat2int"]
@@ -138,14 +140,14 @@ class Rules:
         sig = []
         for n in p["ints"]:
             if n in self.ints:
-                sig.append((n, 2, self.ints[n]))
+                sig.append((n, self.int_w, self.ints[n]))
         for pr in self.pairs:
             k = p["quiz"].get(pr["id"])
             if k is None:
                 continue
             opts = pr["o"] if k == "2" else ([pr["o"][int(k)]] if int(k) < len(pr["o"]) else [])
             for o in opts:
-                sig.append((self.cat2int.get(o["cat"]) or o["cat"], 3, words(o["words"])))
+                sig.append((self.cat2int.get(o["cat"]) or o["cat"], self.quiz_w, words(o["words"])))
         return sig
 
     def score(self, r, p):
@@ -154,7 +156,7 @@ class Rules:
         for k, w, s in self.signals(p):
             if iw & s:
                 hit[k] = max(hit.get(k, 0), w)
-        sc = sum(hit.values()) + (3 * (len(hit) - 1) if len(hit) > 1 else 0)
+        sc = sum(hit.values()) + (self.multi * (len(hit) - 1) if len(hit) > 1 else 0)
         if r["cat"] in self.sb.get(p["style"], []):
             sc += 2
         a = self.age.get(p["age"])
@@ -289,12 +291,15 @@ def main():
     ap.add_argument("--rows", required=True)
     ap.add_argument("--profiles", required=True)
     ap.add_argument("--rules", default=os.path.join(HERE, "rules.json"))
+    ap.add_argument("--int-w", type=float, default=3, help="rule weight of a ticked interest (app: 3 since Nov 30, 2 before)")
+    ap.add_argument("--quiz-w", type=float, default=2, help="rule weight of a quiz pair word (app: 2 since Nov 30, 3 before)")
+    ap.add_argument("--multi", type=float, default=1, help="rule bonus per extra matched signal (app: 1 since Nov 30, 3 before)")
     ap.add_argument("--out", default=HERE)
     ap.add_argument("--people", default="", help="list_id|vid lines from list_source (browser ids)")
     a = ap.parse_args()
 
     rows, prof = load(a.rows, a.profiles)
-    rules = Rules(a.rules)
+    rules = Rules(a.rules, a.int_w, a.quiz_w, a.multi)
     vids = load_people(a.people)
     person = person_of(prof, vids)
     rows, dropped = drop_copies(rows, person)
