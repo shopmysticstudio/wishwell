@@ -73,7 +73,7 @@ textarea{min-height:84px;resize:vertical}
 .card:active{transform:scale(.99)}
 .card.on{border-color:var(--redink);box-shadow:inset 0 0 0 2px var(--redink);background:light-dark(#fff4f2,#2a1716)}
 .card.out{opacity:0;transform:scale(.96)}
-.mono{grid-row:span 3;width:56px;height:56px;border-radius:4px;display:grid;place-items:center;font-family:Nunito;font-weight:900;font-size:24px;color:#fff;position:relative}
+.mono{grid-row:span 3;width:56px;height:56px;border-radius:14px;background-image:linear-gradient(150deg,rgba(255,255,255,.32),rgba(255,255,255,0) 50%,rgba(0,0,0,.22));box-shadow:0 4px 10px -3px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.4),inset 0 -2px 0 rgba(0,0,0,.18);display:grid;place-items:center;font-family:Nunito;font-weight:900;font-size:24px;color:#fff;position:relative}
 .no{font-size:12px;color:var(--muted);font-weight:700;letter-spacing:.02em}
 .card h3{font-size:19px;font-family:Nunito;font-weight:700;line-height:1.2}
 .price{justify-self:start;background:var(--tag);color:var(--tagink);font-weight:700;font-size:14px;padding:1px 8px;border-radius:3px;white-space:nowrap}
@@ -85,7 +85,7 @@ textarea{min-height:84px;resize:vertical}
 .keep svg{width:20px;height:20px;flex:none}
 .keep[aria-pressed=true]{background:var(--redink);border-color:var(--redink);color:light-dark(#fff,#1d0d0b)}
 .acts .quiet{font-size:14px;font-weight:700}
-.mono .ci{width:30px;height:30px}
+.mono .ci{width:32px;height:32px;filter:drop-shadow(0 1.5px 1px rgba(0,0,0,.35))}
 .ring{position:absolute;inset:-9px;width:calc(100% + 18px);height:calc(100% + 18px);pointer-events:none;overflow:visible}
 .ring path{fill:none;stroke:var(--redink);stroke-width:3.5;stroke-linecap:round}
 .fresh .ring path{stroke-dasharray:300;animation:draw .45s ease-out}
@@ -2423,13 +2423,13 @@ document.addEventListener("click",e=>{if(e.target.closest(".reportBtn"))copy(rep
 /* render */
 /* Category icons on the idea cards (Dec 1, Leo: icons, not letters). White line drawings, 24 by 24. */
 const CAT_ICONS={"Tech":"<rect x=\"4\" y=\"5\" width=\"16\" height=\"11\" rx=\"1.5\"/><path d=\"M2 19h20\"/>","Gaming":"<path d=\"M7 8h10a5 5 0 0 1 4.7 6.7l-.5 1.5a2.4 2.4 0 0 1-4.1.8L15 15H9l-2.1 2a2.4 2.4 0 0 1-4.1-.8l-.5-1.5A5 5 0 0 1 7 8z\"/><path d=\"M7.5 10v4M5.5 12h4\"/><path d=\"M15.5 11h.01M17.5 13h.01\"/>","Making":"<path d=\"M14.5 3.5a5 5 0 0 0-4.3 6.6l-6.4 6.4a2 2 0 0 0 2.8 2.8l6.4-6.4a5 5 0 0 0 6.6-4.3l-3 3-2.6-.5-.5-2.6z\"/>","Art":"<path d=\"M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.8 1.8-1.7 0-1.3-1.2-1.6-1.2-2.8 0-1 .8-1.5 1.8-1.5H17a4 4 0 0 0 4-4c0-4.4-4-8-9-8z\"/><path d=\"M7.5 11h.01M10 7h.01M15 7.5h.01\"/>","Music":"<path d=\"M9 18V5l11-2v13\"/><circle cx=\"6.5\" cy=\"18\" r=\"2.5\"/><circle cx=\"17.5\" cy=\"16\" r=\"2.5\"/>","Sports":"<path d=\"M7 4h10v5a5 5 0 0 1-10 0z\"/><path d=\"M7 6H4.5a3 3 0 0 0 2.8 4M17 6h2.5a3 3 0 0 1-2.8 4M12 14v4M8 21h8M9.5 18h5\"/>","Outdoors":"<path d=\"M2.5 20l7-12 4.5 7.5 2.5-3.5 5 8z\"/><circle cx=\"17.5\" cy=\"5.5\" r=\"1.8\"/>","Science":"<path d=\"M9 3h6M10 3v6.5L4.6 18.3A1.8 1.8 0 0 0 6.2 21h11.6a1.8 1.8 0 0 0 1.6-2.7L14 9.5V3\"/><path d=\"M7 15h10\"/>","Books":"<path d=\"M2 5.5c3-1.5 7-1.5 10 1 3-2.5 7-2.5 10-1v13c-3-1.5-7-1.5-10 1-3-2.5-7-2.5-10-1z\"/><path d=\"M12 6.5v13\"/>","Food":"<path d=\"M5 3v5a2 2 0 0 0 4 0V3M7 3v18\"/><path d=\"M18 21V3c-2.2 1.5-3.5 4.5-3.5 8v2H18\"/>","Style":"<path d=\"M8.5 3L3 6l2 5 2-1v11h10V10l2 1 2-5-5.5-3a3.5 3.5 0 0 1-7 0z\"/>","Room":"<path d=\"M5 11V8a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v3\"/><path d=\"M3 18v-5a2 2 0 0 1 4 0v1h10v-1a2 2 0 0 1 4 0v5z\"/><path d=\"M5 18v2M19 18v2\"/>","Experiences":"<path d=\"M3 7h18v3a2 2 0 0 0 0 4v3H3v-3a2 2 0 0 0 0-4z\"/><path d=\"M14.5 7.5v1.5M14.5 11.25v1.5M14.5 15v1.5\"/>","Beauty":"<path d=\"M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z\"/><path d=\"M19 15.5l.6 1.9 1.9.6-1.9.6-.6 1.9-.6-1.9-1.9-.6 1.9-.6z\"/>","Other":"<rect x=\"3\" y=\"8\" width=\"18\" height=\"4\" rx=\"1\"/><path d=\"M5 12v9h14v-9M12 8v13\"/><path d=\"M12 8C10.5 4.5 7 4.5 7.5 6.8 7.9 8 10 8 12 8zM12 8c1.5-3.5 5-3.5 4.5-1.2C16.1 8 14 8 12 8z\"/>"};
-const catIcon=c=>`<svg class="ci" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${CAT_ICONS[c]||CAT_ICONS.Other}</svg>`;
+const catIcon=c=>`<svg class="ci" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${CAT_ICONS[c]||CAT_ICONS.Other}</svg>`;
 const ringSvg=`<svg class="ring" viewBox="0 0 74 74" aria-hidden="true"><path d="M14 18 C 26 2, 60 4, 69 26 C 76 46, 62 70, 36 70 C 12 70, 2 52, 5 34 C 7 24, 12 18, 22 12"/></svg>`;
 const keepIcon=on=>`<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8" fill="${on?"currentColor":"none"}" stroke="currentColor" stroke-width="2"/>${on?'<path d="M6 10.5l2.6 2.6L14.2 7.4" fill="none" stroke="var(--redink)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>':""}</svg>`;
 function cardHtml(it){
   const c=CATS[it.cat]||CATS.Other;const k=it.status==="kept";
   return `<article class="card${k?" on":""}${it.id===freshId?" fresh":""}" data-id="${esc(it.id)}">
-<div class="mono" style="background:${c}" aria-hidden="true">${catIcon(it.cat)}${k?ringSvg:""}</div>
+<div class="mono" style="background-color:${c}" aria-hidden="true">${catIcon(it.cat)}${k?ringSvg:""}</div>
 <div class="no">No. ${String(it.no).padStart(3,"0")} · ${esc(it.cat)}</div><h3>${esc(it.title)}</h3>
 ${it.hi?`<span class="price">${esc(est(it))}</span>`:`<span class="small muted">Price not set</span>`}
 ${it.bc?`<p class="small muted because" style="grid-column:1/-1;margin:6px 0 0">Because you circled ${esc(it.bc)}</p>`:""}${it.why?`<p class="why">${esc(it.why)}</p>`:""}
