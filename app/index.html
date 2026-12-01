@@ -2199,8 +2199,11 @@ if(CFG.aiUrl){sample={json:async(_p,o)=>{
   return r.json()}}}
 setAi();
 if("serviceWorker" in navigator&&location.protocol==="https:")navigator.serviceWorker.register("sw.js").catch(()=>{});
+/* what help.js (Help improve Wishwell on this device) reads from the app */
+window.__WWH={get S(){return S},AI_ON,CFG,INTS};
 }
 </script>
+<script src="help.js?v=1" defer></script>
 <script src="../count.js?v=5" defer></script>
 </body>
 </html>
