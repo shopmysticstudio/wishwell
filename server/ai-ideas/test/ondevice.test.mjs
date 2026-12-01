@@ -126,7 +126,8 @@ assert.ok(b.pool.some(p => p.t === "Cartoon dog plush" && p.gap === "bluey"));
 sql.exec(`INSERT INTO ideas (key, title, category, lo_sum, hi_sum, shown, kept, top, cut, first_day, last_day) VALUES ('glow yo yo','Glow yo yo','Other',5,10,1,0,0,0,'${day}','${day}')`);
 [s, b] = await call("/tagwork", {});
 assert.equal(s, 200); assert.ok(b.items.some(i => i.k === "glow yo yo")); assert.ok(!b.items.some(i => i.k === "weather station"), "ideas the gift map scored are skipped");
-assert.equal((await call("/tagwork", {}, ""))[0], 429, "beta only");
+// Since Dec 1, 2026 the public website helps too (no code needed); WEB_TAGGING=off stops it.
+assert.equal((await call("/tagwork", {}, ""))[0], 200, "public website may help");
 for (let i = 0; i < 1; i++) assert.equal((await call("/tagvotes", { votes: [{ k: "Glow yo yo", i: ["Friends and parties", "Bogus"] }, { k: "Not an idea", i: ["Tech"] }] }))[0], 204);
 assert.deepEqual(await worker._test.agreedVotes(env.DB), {}, "one vote is not enough");
 await call("/tagvotes", { votes: [{ k: "glow yo yo", i: ["Friends and parties"] }] });

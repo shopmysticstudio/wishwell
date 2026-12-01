@@ -1035,10 +1035,10 @@ async function codeLimit(env, kind, dev, ip) {
 const LOG_SURFACES = ["web", "beta", "app"], LOG_SOURCES = ["ai", "starter", "mixed"], LOG_OUT = ["none", "kept", "top", "cut", "have"];
 const LOG_STYLES = ["Practical", "Wow factor", "Cozy", "Surprise me"];
 const LOG_TABLES = [
-  "CREATE TABLE IF NOT EXISTS rounds (list_id TEXT NOT NULL, round INTEGER NOT NULL, day TEXT NOT NULL, hour INTEGER NOT NULL, surface TEXT NOT NULL, source TEXT NOT NULL, for_who TEXT NOT NULL DEFAULT '', age TEXT NOT NULL DEFAULT '', lean TEXT NOT NULL DEFAULT '', style TEXT NOT NULL DEFAULT '', budget TEXT NOT NULL DEFAULT '', ints TEXT NOT NULL DEFAULT '[]', quiz TEXT NOT NULL DEFAULT '[]', has_details INTEGER NOT NULL DEFAULT 0, backfill INTEGER NOT NULL DEFAULT 0, rel TEXT NOT NULL DEFAULT '', PRIMARY KEY (list_id, round))",
+  "CREATE TABLE IF NOT EXISTS rounds (list_id TEXT NOT NULL, round INTEGER NOT NULL, day TEXT NOT NULL, hour INTEGER NOT NULL, surface TEXT NOT NULL, source TEXT NOT NULL, for_who TEXT NOT NULL DEFAULT '', age TEXT NOT NULL DEFAULT '', lean TEXT NOT NULL DEFAULT '', style TEXT NOT NULL DEFAULT '', budget TEXT NOT NULL DEFAULT '', ints TEXT NOT NULL DEFAULT '[]', quiz TEXT NOT NULL DEFAULT '[]', has_details INTEGER NOT NULL DEFAULT 0, backfill INTEGER NOT NULL DEFAULT 0, rel TEXT NOT NULL DEFAULT '', arm TEXT NOT NULL DEFAULT '', PRIMARY KEY (list_id, round))",
   "CREATE TABLE IF NOT EXISTS round_ideas (list_id TEXT NOT NULL, round INTEGER NOT NULL, pos INTEGER NOT NULL, idea_key TEXT NOT NULL, title TEXT NOT NULL, category TEXT NOT NULL, src TEXT NOT NULL, lo INTEGER NOT NULL DEFAULT 0, hi INTEGER NOT NULL DEFAULT 0, outcome TEXT NOT NULL DEFAULT 'none', rank INTEGER NOT NULL DEFAULT 0, changed_day TEXT NOT NULL DEFAULT '', buy_tap INTEGER NOT NULL DEFAULT 0, share_tap INTEGER NOT NULL DEFAULT 0, cmp_tap INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (list_id, round, pos))"];
 // Per-idea taps (migration 0017), for tables made before them. Each may fail once the column exists; that's fine.
-const LOG_ALTERS = ["ALTER TABLE rounds ADD COLUMN rel TEXT NOT NULL DEFAULT ''", "ALTER TABLE round_ideas ADD COLUMN buy_tap INTEGER NOT NULL DEFAULT 0", "ALTER TABLE round_ideas ADD COLUMN share_tap INTEGER NOT NULL DEFAULT 0",
+const LOG_ALTERS = ["ALTER TABLE rounds ADD COLUMN rel TEXT NOT NULL DEFAULT ''", "ALTER TABLE rounds ADD COLUMN arm TEXT NOT NULL DEFAULT ''", "ALTER TABLE round_ideas ADD COLUMN buy_tap INTEGER NOT NULL DEFAULT 0", "ALTER TABLE round_ideas ADD COLUMN share_tap INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE round_ideas ADD COLUMN cmp_tap INTEGER NOT NULL DEFAULT 0"];
 const intIn = (v, a, b) => { const n = Math.floor(Number(v)); return Number.isFinite(n) && n >= a && n <= b ? n : null; };
 function cleanLog(raw) {
@@ -2191,11 +2191,11 @@ async function handle(request, env, ctx) {
     // called /hit or /log, so the site uses /v and /r. The old names keep working.
     const path = path0 === "/r" ? "/log" : path0 === "/v" ? "/hit" : path0 === "/f" ? "/step" : path0;
     if (request.method === "OPTIONS") {
-      if (appOrigin && path !== "/verify" && path !== "/" && path !== "/signal" && path !== "/log" && path !== "/step" && path !== "/map" && path !== "/tagwork" && path !== "/tagvotes" && !path.startsWith("/codes")) return reply({ error: "origin_not_allowed" }, 403);
+      if (appOrigin && path !== "/verify" && path !== "/" && path !== "/signal" && path !== "/log" && path !== "/step" && path !== "/map" && path !== "/tagwork" && path !== "/tagvotes" && path !== "/rank" && !path.startsWith("/codes")) return reply({ error: "origin_not_allowed" }, 403);
       return new Response(null, { status: 204, headers: cors });
     }
     if (request.method !== "POST") return reply({ error: "use_post" }, 405);
-    if (appOrigin && !(path === "/verify" || path === "/signal" || path === "/log" || path === "/step" || path === "/map" || path === "/tagwork" || path === "/tagvotes" || path.startsWith("/codes") || (path === "/" && request.headers.get("x-pass-key")))) return reply({ error: "origin_not_allowed" }, 403);
+    if (appOrigin && !(path === "/verify" || path === "/signal" || path === "/log" || path === "/step" || path === "/map" || path === "/tagwork" || path === "/tagvotes" || path === "/rank" || path.startsWith("/codes") || (path === "/" && request.headers.get("x-pass-key")))) return reply({ error: "origin_not_allowed" }, 403);
     if (path !== "/" && path !== "/verify" && path !== "/signal" && path !== "/photo" && path !== "/waitlist" && path !== "/hit" && path !== "/log" && path !== "/step" && path !== "/codes" && path !== "/codes/add" && path !== "/codes/vote" && path !== "/map" && path !== "/map/score" && path !== "/reward" && path !== "/pool" && path !== "/rank" && path !== "/findings" && path !== "/tagwork" && path !== "/tagvotes" && !/^\/swipe\/(new|get|vote|votes)$/.test(path)) return reply({ error: "not_found" }, 404);
 
     const maxBody = path === "/photo" ? MAX_PHOTO_BODY : MAX_BODY;
@@ -2416,8 +2416,11 @@ async function handle(request, env, ctx) {
     /* /rank for the public website: when AI ideas can't run (daily free AI used up, trial used, AI slow), the
        site asks for saved, scored pool ideas matched to the quiz instead of plain starter ideas. No AI is used;
        it reads the pool (cached a few minutes) and has its own per-network limit. */
+    /* The Android app (5.1 and up, Leo's yes Dec 1, 2026) uses the same public /rank, mainly for the proven
+       keepers ({proven: true}) that lead a round: same request and reply, same per-network limit, no device id,
+       nothing stored. APP_RANK=off stops it for the app. */
     if (path === "/rank" && !beta) {
-      if (!webOrigin || !env.DB) return reply({ error: "not_set_up" }, 429);
+      if (!(webOrigin || (appOrigin && String(env.APP_RANK || "on") !== "off")) || !env.DB) return reply({ error: "not_set_up" }, 429);
       if (env.HITS && typeof env.HITS.limit === "function") {
         try { const { success } = await env.HITS.limit({ key: "rank:" + network(ip) }); if (!success) return reply({ error: "rate_limited" }, 429); } catch (e) {}
       }

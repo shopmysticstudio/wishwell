@@ -28,8 +28,8 @@ sql.exec(`INSERT INTO ideas (key, title, category, lo_sum, hi_sum, shown, kept, 
  ('moon lamp','Moon lamp','Room',50,80,2,3,1,0,'2026-11-01','2026-11-02'), ('trail socks','Trail socks','Outdoors',10,20,1,0,0,2,'2026-11-01','2026-11-01')`);
 sql.exec(`INSERT INTO idea_tags VALUES ('moon lamp','int:Space and science',2),('moon lamp','budget:75',2)`);
 
-// Beta only, and not from the app.
-assert.equal((await call("/map", {}, ""))[0], 429);
+// Since Dec 1, 2026 the public website may read it without a code (its helper fits the gift map); a wrong code is still refused.
+assert.equal((await call("/map", {}, ""))[0], 200);
 assert.equal((await call("/map", {}, "WRONGCODE9"))[0], 429);
 // The Android app (version 5) may read the list without a code, but never score.
 { const [st, bd] = await call("/map", {}, "", "https://localhost"); assert.equal(st, 200); assert.ok(Array.isArray(bd.pool)); assert.equal(typeof bd.f, "object"); }
