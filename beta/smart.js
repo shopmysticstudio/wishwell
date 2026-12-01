@@ -514,7 +514,7 @@ function topics() {
 }
 
 /* ---------- Help improve Wishwell: tagging on this phone ----------
-   On unless turned off (Dec 1, 2026). While the phone is idle, on Wi-Fi (not data saver) and, where the phone says, charging,
+   On unless turned off (Dec 1, 2026). While the page is open and the phone is idle, on Wi-Fi or mobile data (not data saver or a slow connection), and not on a low battery (under 20% and not charging), (Dec 1: was Wi-Fi and charging only)
    it asks for up to 12 public idea titles that have no tags, scores them against the interest list with its own
    text model, and sends back only the interests it picked. Nothing about the person or their list is sent. */
 const HELP_KEY = "wishwell-help-tag";
@@ -522,8 +522,8 @@ const helpOn = () => { try { return localStorage.getItem(HELP_KEY) !== "off"; } 
 let helpDone = false;
 async function helpOk() {
   if (!helpOn() || helpDone || document.visibilityState !== "visible" || !W.emb || !BASE || !code()) return false;
-  const c = navigator.connection; if (c && (c.saveData || c.type === "cellular" || /2g|3g/.test(c.effectiveType || ""))) return false;
-  try { if (navigator.getBattery) { const b = await navigator.getBattery(); if (!b.charging) return false; } } catch (e) {}
+  const c = navigator.connection; if (c && (c.saveData || /2g/.test(c.effectiveType || ""))) return false;
+  try { if (navigator.getBattery) { const b = await navigator.getBattery(); if (!b.charging && b.level < 0.2) return false; } } catch (e) {}
   return true;
 }
 let intV = null;
@@ -598,7 +598,7 @@ async function helpTag() {
 function helpSwitch() {
   const line = $("#shareSwLine"); if (!line || $("#wwHelpLine")) return;
   const p = document.createElement("p"); p.className = "small"; p.id = "wwHelpLine";
-  p.innerHTML = '<label><input type="checkbox" id="wwHelp"> Help improve Wishwell on this phone</label> <span class="muted">Now and then, while your phone is idle on Wi-Fi, it sorts a few public gift ideas and places them on the gift map, and sends back only that. Nothing about you or your list.</span>';
+  p.innerHTML = '<label><input type="checkbox" id="wwHelp"> Help improve Wishwell on this phone</label> <span class="muted">Now and then, while this page is open and your phone is idle, it sorts a few public gift ideas and places them on the gift map, and sends back only that. Nothing about you or your list.</span>';
   line.parentNode.insertBefore(p, line.nextSibling);
   const c = $("#wwHelp"); c.checked = helpOn();
   c.addEventListener("change", () => { try { localStorage.setItem(HELP_KEY, c.checked ? "on" : "off"); } catch (e) {} if (c.checked) idle(helpTag); });
