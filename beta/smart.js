@@ -449,7 +449,7 @@ function openPast(k) {
 function pastPanel() {
   const list = pastLists(); if (!list.length) { toast("No past lists on this phone yet"); return; }
   const o = document.createElement("div"); o.className = "wwpast"; o.setAttribute("role", "dialog"); o.setAttribute("aria-label", "Past lists");
-  o.innerHTML = `<div class="wwbox"><h2>Past lists</h2><p class="small muted">Saved on this phone only.</p>${list.map((x, k) => `<button type="button" class="btn wide" data-k="${k}" style="margin:6px 0;text-align:left;display:block">${esc(x.name || "List")} · ${x.n} kept · ${esc(new Date(x.at).toLocaleDateString())}<br><small class="muted">${esc(x.top.join(", "))}</small></button>`).join("")}<button type="button" class="btn quiet" data-x="1">Close</button></div>`;
+  o.innerHTML = `<div class="wwbox"><h2>Past lists</h2><p class="small muted">Saved on this phone only.</p>${list.map((x, k) => `<button type="button" class="btn wide" data-k="${k}" style="margin:6px 0;text-align:left;display:block">${esc(x.name || "List")} · ${esc(String(x.n))} kept · ${esc(new Date(x.at).toLocaleDateString())}<br><small class="muted">${esc(x.top.join(", "))}</small></button>`).join("")}<button type="button" class="btn quiet" data-x="1">Close</button></div>`;
   o.addEventListener("click", e => { const b = e.target.closest("[data-k]"); if (b) { o.remove(); openPast(+b.dataset.k); } else if (e.target.closest("[data-x]") || e.target === o) o.remove(); });
   document.body.appendChild(o);
 }

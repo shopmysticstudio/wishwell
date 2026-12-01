@@ -2098,7 +2098,7 @@ if(COUP){
       S.votes[c.id]=vote;save();
       const col={worked:"worked",failed:"failed"};if(col[prev])c[col[prev]]=Math.max(0,c[col[prev]]-1);if(col[vote])c[col[vote]]++;
       renderCoupons();
-      if(vote==="worked"){chime("magic");sparkle($(`#couponWrap .codeRow[data-sh="${c.id}"]`),16);toast("Coupon magic! Thanks for letting other shoppers know.")}
+      if(vote==="worked"){chime("magic");sparkle($(`#couponWrap .codeRow[data-sh="${CSS.escape(String(c.id))}"]`),16);toast("Coupon magic! Thanks for letting other shoppers know.")}
       else toast(vote==="report"?"Thanks. Reported codes get hidden.":"Thanks. Codes that keep failing get hidden.");
       return}
     const b=e.target.closest("button[data-ca]");if(!b)return;const box=b.closest(".cstore");const sid=box.dataset.s;S.codes=S.codes||[];

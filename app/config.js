@@ -14,7 +14,7 @@
 window.WISHWELL_CONFIG = {
   aiUrl: "https://wishwell-ai-ideas.shopmysticstudio.workers.dev",
   shareBase: "https://shopmysticstudio.github.io/wishwell/app/",
-  gumroadUrl: "",
+  gumroadUrl: "https://mysticshop8.gumroad.com/l/whbtmq",
   gumroadProductId: "",
   licenseCheckUrl: "",
   freeRounds: 3,
