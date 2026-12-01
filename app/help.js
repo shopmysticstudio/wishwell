@@ -199,6 +199,6 @@ function helpSwitch() {
   c.addEventListener("change", () => { ls.set(KEY, c.checked ? "on" : "off"); if (c.checked) { done = false; ls.set(NEXT_KEY, "0"); idle(help); } });
 }
 helpSwitch();
-// Wait a little after the page opens, so it never competes with the first round of ideas.
-setTimeout(() => idle(help), 20000);
+// Starts 5 seconds after the page opens (Leo, Dec 1).
+setTimeout(() => idle(help), 5000);
 })();
