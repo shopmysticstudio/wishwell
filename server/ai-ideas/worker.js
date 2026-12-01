@@ -1060,7 +1060,8 @@ function cleanLog(raw) {
       ints: JSON.stringify([...new Set((Array.isArray(c.ints) ? c.ints : []).filter(i => INTERESTS.includes(i)))].slice(0, 20)),
       quiz: JSON.stringify([...new Set((Array.isArray(c.quiz) ? c.quiz : []).map(String).filter(q => /^[a-z0-9_]{1,20}=[0-2]$/.test(q)))].slice(0, 20)),
       details: c.det ? 1 : 0,
-      backfill: p.bf ? 1 : 0   // picks made before the log started, shared later with a yes
+      backfill: p.bf ? 1 : 0,  // picks made before the log started, shared later with a yes
+      arm: c.arm === "m" || c.arm === "r" ? c.arm : ""   // live test half (migration 0021)
     };
     for (const it of p.ideas.slice(0, 24)) {
       const pos = intIn(it && it.p, 0, 23), title = clean(it && it.t, 60);
@@ -1083,8 +1084,8 @@ function logStatements(db, L, day, hour) {
   const st = [];
   if (L.round) {
     const R = L.round;
-    st.push(db.prepare("INSERT OR IGNORE INTO rounds (list_id, round, day, hour, surface, source, for_who, age, lean, style, budget, ints, quiz, has_details, backfill, rel) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)")
-      .bind(L.lid, R.round, day, hour, R.surface, R.source, R.forWho, R.age, R.lean, R.style, R.budget, R.ints, R.quiz, R.details, R.backfill, R.rel || ""));
+    st.push(db.prepare("INSERT OR IGNORE INTO rounds (list_id, round, day, hour, surface, source, for_who, age, lean, style, budget, ints, quiz, has_details, backfill, rel, arm) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)")
+      .bind(L.lid, R.round, day, hour, R.surface, R.source, R.forWho, R.age, R.lean, R.style, R.budget, R.ints, R.quiz, R.details, R.backfill, R.rel || "", R.arm || ""));
     for (const i of L.ideas) st.push(db.prepare("INSERT OR IGNORE INTO round_ideas (list_id, round, pos, idea_key, title, category, src, lo, hi) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)")
       .bind(L.lid, R.round, i.pos, i.key, i.title, i.cat, i.src, i.lo, i.hi));
   }
