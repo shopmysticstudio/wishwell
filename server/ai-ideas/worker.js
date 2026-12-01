@@ -1736,6 +1736,15 @@ const SEED_ROWS = [
   ["Wooden chess set", "Gaming", 30, 80, "Puzzles,Gaming", "13+", "m"],
   ["Illustrated world history book", "Books", 25, 50, "Books", "13+", "m"]
 ];
+// Idea list size for the day (UTC), in idea_counts (migration 0020), after the nightly jobs have added theirs.
+async function logCounts(env) {
+  if (!env.DB) return;
+  const one = async q => { const r = await env.DB.prepare(q).first().catch(() => null); return Number(r && r.n) || 0; };
+  const pool = await one("SELECT COUNT(*) AS n FROM ideas"), gap = await one("SELECT COUNT(*) AS n FROM gap_ideas");
+  const mapped = await one("SELECT COUNT(*) AS n FROM idea_factors"), seed = SEED_ROWS.length;
+  await env.DB.prepare("INSERT OR REPLACE INTO idea_counts (day, pool, gap, seed, total, mapped, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")
+    .bind(today(), pool, gap, seed, pool + gap + seed, mapped, new Date().toISOString()).run();
+}
 const SEED_AGES = { "13+": ["teen", "young", "adult", "mid", "older"], "18+": ["young", "adult", "mid", "older"] };
 const SEEDS = SEED_ROWS.map(([t, c, lo, hi, ints, ages, m]) => ({ k: ideaKey(t), t, c, lo, hi, shown: 0, kept: 0, top: 0, cut: 0, ints: [],
   seed: 1, sints: ints.split(","), ages: ages.split(",").flatMap(a => SEED_AGES[a] || [a]), ...(m ? { men: 1 } : {}) }));
@@ -2100,7 +2109,8 @@ export default {
     // gapFill's outcome is kept for a day under gap:last (data review fix 13: it had never added an idea).
     const keep = r => env.KV && env.KV.put("gap:last", JSON.stringify({ at: new Date().toISOString(), ...r }), { expirationTtl: 172800 }).catch(() => {});
     ctx.waitUntil(gapFill(env).then(keep, e => keep({ error: String(e && e.message || e).slice(0, 200) })).then(() => mapFill(env)).catch(() => {})
-      .then(() => snapOn(env) ? snapRefresh(env, true) : null).catch(() => {}).then(() => readsToday(env, true)).catch(() => {}));
+      .then(() => snapOn(env) ? snapRefresh(env, true) : null).catch(() => {}).then(() => logCounts(env)).catch(() => {})
+      .then(() => readsToday(env, true)).catch(() => {}));
   },
 
   // Every request: D1 reads are metered (see readsToday), and anything that still throws (D1 over its

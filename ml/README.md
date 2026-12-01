@@ -135,3 +135,9 @@ uses only what differs between ideas in one round, so a phone can order a round 
 | boosted | 0.650 | 0.507 | 0.505 |
 
 No model beats the rules at picking a round's top 3 yet, so the live test waits for a retrain that does.
+
+## History (since Dec 1, 2026)
+
+Each run also writes `ml_run.sql`, one `INSERT` into the D1 table `ml_runs` (migration 0020). Run it on
+the wishwell-ideas database to add the run to the history; the first four runs are backfilled there.
+The nightly job writes the idea list size to `idea_counts` once a day.

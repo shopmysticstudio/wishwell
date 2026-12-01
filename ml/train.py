@@ -416,6 +416,17 @@ def main():
     import joblib
     joblib.dump({"features": names, "model": gb}, os.path.join(a.out, "model_boosted.joblib"))
     json.dump(report, open(os.path.join(a.out, "report.json"), "w"), indent=1)
+    # One row for the ml_runs history table (migration 0020): run it on D1 to log this run.
+    from datetime import datetime, timezone
+    m = report["methods"]
+    g = lambda k, f: "NULL" if m.get(k, {}).get(f) is None else "%.4f" % m[k][f]
+    open(os.path.join(a.out, "ml_run.sql"), "w").write(
+        "INSERT OR REPLACE INTO ml_runs (at, labels, people, lists, rules_auc, rules_auc_pp, rules_top3, model_auc, "
+        "model_auc_pp, model_top3, phone_auc, phone_top3, note) VALUES ('%s', %d, %d, NULL, %s, %s, %s, %s, %s, %s, %s, %s, '');\n" % (
+            datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), report["rows"], report["people"],
+            g("rules", "auc_pooled"), g("rules", "auc_mean_per_person"), g("rules", "top3_hit_rate"),
+            g("logistic", "auc_pooled"), g("logistic", "auc_mean_per_person"), g("logistic", "top3_hit_rate"),
+            g("phone", "auc_pooled"), g("phone", "top3_hit_rate")))
     # The phone model as plain weights on the raw features: score = b + sum(w * x).
     psc, plr = fit(specs["phone"], X[:, ph_ix], y, w)
     pw = (plr.coef_[0] / psc.scale_).tolist()
@@ -427,7 +438,7 @@ def main():
     print("\nlogistic weights (scaled), strongest:")
     for c, n in top:
         print("  %-22s %+.2f" % (n, c))
-    print("\nwrote model.json, model_boosted.joblib, report.json to", a.out)
+    print("\nwrote model.json, model_boosted.joblib, report.json, ml_run.sql to", a.out)
 
 
 if __name__ == "__main__":
