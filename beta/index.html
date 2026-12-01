@@ -363,12 +363,12 @@ document.getElementById("gateForm").addEventListener("submit",async e=>{
 </nav>
 <main>
 <section class="view" id="v-age" hidden>
-  <h2 class="lede">When were you born?</h2>
-  <p class="muted">Just the month and year. It's only used to check your age and isn't saved.</p>
-  <form id="ageForm" style="max-width:520px">
-    <div class="row"><select id="ageM" aria-label="Birth month" style="flex:1 1 160px"></select><select id="ageY" aria-label="Birth year" style="flex:1 1 120px"></select></div>
-    <button class="btn primary wide" type="submit" style="margin-top:16px">Continue</button>
-  </form>
+  <h2 class="lede">Are you 13+?</h2>
+  <p class="muted">Wishwell is for people 13 and up.</p>
+  <div id="ageForm" style="max-width:520px;margin-top:16px"><div class="row">
+    <button class="btn primary" type="button" id="ageYes" style="flex:1 1 160px">Yes, I'm 13+</button>
+    <button class="btn" type="button" id="ageNo" style="flex:1 1 120px">No</button>
+  </div></div>
   <p id="ageMsg"></p>
 </section>
 
@@ -1176,25 +1176,13 @@ async function copy(text,ok){
 }
 $("#copyClose").addEventListener("click",()=>$("#copyM").hidden=true);
 
-/* age screen: month and year only, never saved */
-{
-  const months=["January","February","March","April","May","June","July","August","September","October","November","December"];
-  const now=new Date();
-  $("#ageM").innerHTML=`<option value="">Month</option>`+months.map((m,i)=>`<option value="${i+1}">${m}</option>`).join("");
-  let ys=`<option value="">Year</option>`;for(let y=now.getFullYear();y>=now.getFullYear()-100;y--)ys+=`<option value="${y}">${y}</option>`;$("#ageY").innerHTML=ys;
-  $("#ageForm").addEventListener("submit",e=>{
-    e.preventDefault();const m=+$("#ageM").value,y=+$("#ageY").value;
-    if(!m||!y){$("#ageMsg").textContent="Pick a month and a year.";return}
-    const months_=(now.getFullYear()*12+now.getMonth()+1)-(y*12+m);
-    $("#ageM").value="";$("#ageY").value="";
-    if(months_/12>=13){S.ageOk=true;save();show("start")}
-    else{S.u13=true;save();renderAge()}
-  });
-}
+/* age screen: one question, "Are you 13+?" (Dec 1, 2026; was birth month and year) */
+$("#ageYes").addEventListener("click",()=>{S.ageOk=true;S.u13=false;save();show("start")});
+$("#ageNo").addEventListener("click",()=>{S.u13=true;save();renderAge()});
 function renderAge(){
   $("#ageForm").hidden=S.u13;
-  $("#ageMsg").innerHTML=S.u13?`<p class="note">Wishwell is for people 13 and up, so it isn't open to you yet. A parent can make a list with you on their phone.</p><p>Picked the wrong month or year? <button type="button" class="btn quiet" id="ageRedo">Change it</button></p>`:"";
-  const r=$("#ageRedo");if(r)r.addEventListener("click",()=>{S.u13=false;save();renderAge();$("#ageM").focus()});
+  $("#ageMsg").innerHTML=S.u13?`<p class="note">Wishwell is for people 13 and up, so it isn't open to you yet. A parent can make a list with you on their phone.</p><p>Tapped the wrong one? <button type="button" class="btn quiet" id="ageRedo">Change it</button></p>`:"";
+  const r=$("#ageRedo");if(r)r.addEventListener("click",()=>{S.u13=false;save();renderAge();$("#ageYes").focus()});
 }
 
 /* taste quiz: quick taps that seed the first wishlist */
