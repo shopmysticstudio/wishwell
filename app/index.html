@@ -1041,7 +1041,7 @@ setTimeout(fvLand,1200);
 function logSend(body){if(!LOG_URL)return Promise.resolve(false);const u=LOG_URL;try{const b=JSON.stringify(body);
   return fetch(u,{method:"POST",body:b,keepalive:b.length<60000,headers:{"content-type":"text/plain"}}).then(r=>r.ok)
     .catch(()=>{try{return !!(navigator.sendBeacon&&navigator.sendBeacon(u,new Blob([b],{type:"text/plain"})))}catch(e){return false}})}catch(e){return Promise.resolve(false)}}
-const logCtx=()=>({fw:S.forWho,rel:S.forWho==="them"?S.rel||"":"",age:S.age,lean:S.lean,style:S.style,budget:S.budget,ints:S.ints,quiz:Object.keys(S.quiz).filter(id=>PAIRS.some(p=>p.id===id)).map(id=>id+"="+S.quiz[id]),det:!!String(S.notes||"").trim()});
+const logCtx=()=>({fw:S.forWho,rel:S.forWho==="them"?S.rel||"":"",age:S.age,lean:S.lean,style:S.style,budget:S.budget,ints:S.ints,quiz:Object.keys(S.quiz).filter(id=>PAIRS.some(p=>p.id===id)).map(id=>id+"="+S.quiz[id]),det:!!String(S.notes||"").trim(),arm:S.armR||""});
 const logSrc=i=>i.like?"rec":i.keeper?"keeper":i.pool?"pool":i.src==="AI pick"?"ai":"starter";
 /* Ideas whose title shares a word with a name or a capitalized word from Details are never logged. */
 const logNames=()=>{const w=new Set(),words=t=>String(t||"").split(/\s+/).forEach(x=>{x=x.toLowerCase().replace(/[^a-z]/g,"");if(x.length>1)w.add(x)});
@@ -1049,7 +1049,7 @@ const logNames=()=>{const w=new Set(),words=t=>String(t||"").split(/\s+/).forEac
 const logSafe=(t,n)=>!String(t).toLowerCase().split(/[^a-z]+/).some(x=>x&&n.has(x));
 function logRound(){
   const r=S.round||0;if(!LOG_URL||r<1||r>200)return;if(!S.lid)S.lid=newLid();
-  const nms=logNames(),its=S.items.filter(i=>(i.round||0)===r&&!i.mine&&(i.src==="AI pick"||i.src==="Starter idea")&&i.lr==null&&logSafe(i.title,nms)).slice(0,24);if(!its.length)return;
+  const nms=logNames(),its=S.items.filter(i=>(i.round||0)===r&&!i.mine&&(i.src==="AI pick"||i.src==="Starter idea")&&i.lr==null&&logSafe(i.title,nms)).sort((a,b)=>(a.ord??a.no)-(b.ord??b.no)).slice(0,24);if(!its.length)return;
   its.forEach((i,k)=>{i.ll=S.lid;i.lr=r;i.lp=k;i.lx="none:0"});const ai=its.some(i=>i.src==="AI pick"),st=its.some(i=>i.src!=="AI pick");
   logSend({lid:S.lid,r,s:LOG_SURF,src:ai&&st?"mixed":ai?"ai":"starter",ctx:logCtx(),ideas:its.map(i=>({p:i.lp,t:i.title,c:i.cat,src:logSrc(i),lo:i.lo,hi:i.hi}))});
 }
@@ -1237,7 +1237,7 @@ $("#qBack").addEventListener("click",()=>{if(qi>0){qi--;if(STEPS[qi]==="rel"&&sk
 function finishQuiz(){
   seedInts();S.aiSpare=[];
   S.m.quizDone=(S.m.quizDone||0)+1;
-  logFlush();S.lid=newLid();fv("list",S.lid);
+  logFlush();S.lid=newLid();S.arm=Math.random()<0.5?"m":"r";fv("list",S.lid);
   S.items=S.items.filter(i=>i.status==="kept"||i.status==="have"||i.mine);
   $("#qbar").style.width="100%";const tags=tasteTags();
   show("ideas");if(tags.length)toast("Taste: "+tags.slice(0,3).join(", "));getIdeas();
@@ -1432,6 +1432,35 @@ function rankAi(list){const sig=signals(),cutP=cutPenalty(),mb=maxB();
   return (list||[]).filter(o=>o&&o.title&&!seen.has(String(o.title).toLowerCase())&&!(+o.lo>mb)&&!(+o.hi>mb*1.25))
     .map(o=>({o,s:ideaScore([String(o.title),String(o.category||"Other"),+o.lo||0,+o.hi||0,(o.search||"")+" "+(o.why||"")],sig,cutP)+Math.random()*0.5}))
     .sort((a,b)=>b.s-a.s).map(x=>x.o)}
+/* Live test (Dec 1, 2026): each new list goes in one of two halves at random. In "m" lists the small learned model
+   (ml/model_phone.json, trained on 961 kept and cut ideas) orders each round's ideas after the proven keepers; "r" lists
+   keep the rules' order. The half goes in the anonymous round log, so keeps and Buy taps can be compared. The features
+   match ml/train.py PHONE: category, source, price, over budget, category in interests, interest word hits, rule score. */
+const MLP={c:["Tech","Gaming","Making","Art","Music","Sports","Outdoors","Science","Books","Food","Style","Room","Experiences","Beauty","Other"],w:[0.66274,0.27436,-0.05868,0.10863,-0.28573,-0.75527,-0.62304,0.00379,-0.02482,-0.44199,0.14819,0.30753,0.56514,0.2384,0.26565,0.98526,1.41721,0.72998,-0.01579,0.14482,0.0,0.03172,0.19492,0.09222],b:-2.2453};
+const mlWords=t=>new Set(String(t||"").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map(stem));
+const mlHas=(a,b)=>{for(const x of b)if(a.has(x))return true;return false};
+const ML_INT=new Map(INTS.map(([n,t])=>[n,mlWords(t)]));
+const ML_SB={Practical:["Food","Room","Sports","Other"],"Wow factor":["Experiences","Style","Tech"],Cozy:["Room","Food","Books"],"Surprise me":["Experiences","Other","Art"]};
+/* the rule score as ml/train.py Rules.score computes it (interests 3, quiz 2, 3 per extra matched signal) */
+function mlRule(it,iw){const hit=new Map(),add=(k,w,set)=>{if(mlHas(iw,set))hit.set(k,Math.max(hit.get(k)||0,w))};
+  S.ints.forEach(n=>{if(ML_INT.has(n))add(n,3,ML_INT.get(n))});
+  PAIRS.forEach(p=>picks(p).forEach(o=>add(CAT2INT[o[3]]||o[3],2,mlWords(o[2]))));
+  let s=0;hit.forEach(w=>s+=w);if(hit.size>1)s+=3*(hit.size-1);
+  if((ML_SB[S.style]||[]).includes(it.cat))s+=2;
+  const a=AGE_SETS[S.age];if(a)s+=mlHas(iw,a[1])?-4:Math.min(3,1.5*[...iw].filter(x=>a[0].has(x)).length);
+  s+=(LEARN0.cats||{})[it.cat]||0;
+  const tx=String(it.title).toLowerCase(),asked=(it.cat==="Beauty"&&S.ints.some(i=>i==="Beauty"||i==="Self-care"))||(/jewel|necklace|earring|bracelet/.test(tx)&&S.ints.includes("Jewelry"));
+  if(GEN_RE.test(tx)){if((S.lean==="fem"&&FEM_RE.test(tx))||(S.lean==="masc"&&MASC_RE.test(tx)))s+=1;else if(!asked)s-=50}
+  else if((it.cat==="Science"||NICHE_RE.test(tx))&&!S.ints.some(i=>i==="Tech"||i==="Making"||i==="Space and science"))s-=50;
+  if(S.style==="Wow factor"&&(+it.hi||0)>=200)s+=1;return s}
+function mlScore(it){const iw=mlWords(it.title+" "+it.cat),src=logSrc(it),lo=+it.lo||0,hi=+it.hi||0;
+  const bud=S.budget==="any"||S.budget==="9999"||!(+S.budget)?Infinity:+S.budget;
+  const x=[...MLP.c.map(c=>it.cat===c?1:0),src==="ai"?1:0,src==="rec"?1:0,src==="starter"||src==="seed"?1:0,Math.log1p(lo),Math.log1p(hi),lo>bud?1:0,
+    S.ints.includes(CAT2INT[it.cat])?1:0,S.ints.filter(n=>ML_INT.has(n)&&mlHas(iw,ML_INT.get(n))).length,Math.max(-10,mlRule(it,iw))];
+  return x.reduce((z,v,i)=>z+v*MLP.w[i],MLP.b)}
+/* "m" lists: this round's ideas, after the proven keepers, highest model score first */
+function mlOrder(){const r=S.round||0;const its=S.items.filter(i=>(i.round||0)===r&&!i.keeper&&!i.mine&&i.status!=="cut"&&i.status!=="have");if(its.length<2)return;
+  const base=Math.min(...its.map(i=>i.no));its.map(i=>({i,s:mlScore(i)})).sort((a,b)=>b.s-a.s).forEach((x,k)=>x.i.ord=base+k)}
 /* Adds up to n ranked AI ideas, one per broad kind; returns how many and the ones left. */
 function addAi(list,n){const kinds=roundKinds(),have=new Set(S.items.map(i=>i.title.toLowerCase()));let c=0;const rest=[];
   for(const o of list){const t=String(o.title).toLowerCase(),g=kindGroup(o.title);if(have.has(t))continue;
@@ -1584,6 +1613,7 @@ async function getIdeas(){
   if(note)msg.innerHTML=`<p class="note">${note}</p>`;
   /* when saved, matched ideas filled the round, these aren't starter ideas */
   if(fill>=4){const e=msg.querySelector(".note");if(e)e.innerHTML=e.innerHTML.replace("Showing starter ideas instead","Showing matched ideas instead").replace(/These are starter ideas/g,"These are matched ideas").replace(/so these are starter ideas/g,"so these are matched ideas")}
+  S.armR=S.arm||"";if(S.armR==="m")mlOrder();
   logRound();if(got){fv("round1");if(S.round>=2)fv("round2")}setAi();busy=false;mb.disabled=false;mb.textContent="More ideas";save();render();
 }
 $("#moreBtn").addEventListener("click",getIdeas);
