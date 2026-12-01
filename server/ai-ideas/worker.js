@@ -2333,7 +2333,12 @@ async function handle(request, env, ctx) {
       if (sameV(raw, v)) return reply({ same: true, v }, 200);
       return reply(snap ? { pool: snap.pool.filter(p => !p.gap), f: snap.f || {}, v } : { pool: [], f: {} }, 200);
     };
-    if (appOrigin && path === "/map") return mapRead();
+    /* The public website's helper (/app, Dec 1, 2026): the same open /map read, /tagwork and /tagvotes as the
+       Android app, with no beta code, so browsers on the public site can sort ideas and place them on the gift map.
+       WEB_TAGGING=off stops it. A website vote's voter is its network alone (no device id), so one network
+       counts as one browser toward the 2 that must agree. */
+    const pubWeb = webOrigin && !request.headers.get("x-beta-code") && String(env.WEB_TAGGING || "on") !== "off";
+    if ((appOrigin || pubWeb) && path === "/map") return mapRead();
 
     /* "Help improve Wishwell" from the Android app (5.0 and up; on by default, off on the Share tab): while
        the app is open the phone sorts public idea titles into interests on its own model. /tagwork {n} hands
@@ -2345,7 +2350,7 @@ async function handle(request, env, ctx) {
        "wait" is how many seconds the phone should wait before asking again. A network's vote on an idea
        counts once ever (tag_voters keeps a hash of the network, never the address), so the TAG_AGREE votes
        a tag needs come from different networks. */
-    if (appOrigin && (path === "/tagwork" || path === "/tagvotes")) {
+    if ((appOrigin || pubWeb) && (path === "/tagwork" || path === "/tagvotes")) {
       const none = (wait, status = 200) => path === "/tagwork" ? reply({ items: [], wait }, status) : reply({ error: "busy", wait }, 429);
       if (!env.DB || String(env.APP_TAGGING || "on") === "off") return path === "/tagwork" ? reply({ items: [], wait: 86400 }, 200) : new Response(null, { status: 204, headers: cors });
       const rl = env.TAGAPP || env.HITS;
@@ -2373,7 +2378,7 @@ async function handle(request, env, ctx) {
       }
       const st = voteStatements(env.DB, { votes: fresh }, most);
       if (st.length) await runAll(env.DB, st);
-      await mapVotes(env.DB, { votes }, await voterId(network(ip), request.headers.get("x-device-id")), most);
+      await mapVotes(env.DB, { votes }, await voterId(network(ip), appOrigin ? request.headers.get("x-device-id") : ""), most);
       return new Response(null, { status: 204, headers: cors });
     }
 
