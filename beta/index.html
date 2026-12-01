@@ -1261,7 +1261,7 @@ $("#qBack").addEventListener("click",()=>{if(qi>0){qi--;if(STEPS[qi]==="rel"&&sk
 function finishQuiz(){
   seedInts();S.aiSpare=[];
   S.m.quizDone=(S.m.quizDone||0)+1;
-  logFlush();try{window.WWSmart&&WWSmart.archive()}catch(e){}S.lid=newLid();S.arm=Math.random()<0.5?"m":"r";
+  logFlush();try{window.WWSmart&&WWSmart.archive()}catch(e){}S.lid=newLid();S.arm=crypto.getRandomValues(new Uint8Array(1))[0]<128?"m":"r";
   S.items=S.items.filter(i=>i.status==="kept"||i.status==="have"||i.mine);
   $("#qbar").style.width="100%";const tags=tasteTags();
   show("ideas");if(tags.length)toast("Taste: "+tags.slice(0,3).join(", "));getIdeas();
