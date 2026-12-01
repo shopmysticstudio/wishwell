@@ -141,3 +141,23 @@ No model beats the rules at picking a round's top 3 yet, so the live test waits 
 Each run also writes `ml_run.sql`, one `INSERT` into the D1 table `ml_runs` (migration 0020). Run it on
 the wishwell-ideas database to add the run to the history; the first four runs are backfilled there.
 The nightly job writes the idea list size to `idea_counts` once a day.
+
+## Live test (since Dec 1, 2026)
+
+Each new website list (app and beta) is put at random in one half, saved as `rounds.arm`:
+`m` = each round's ideas, after the proven keepers, ordered by `model_phone.json` (scored on the
+device, same features as `PHONE` above); `r` = the rules' order; `''` = not in the test (older
+lists, the Android app, beta rounds the phone matcher filled). Since this change, rounds are also
+logged in display order, so `pos` is the place on screen. Compare the halves with:
+
+```sql
+SELECT r.arm, COUNT(DISTINCT r.list_id) AS lists, COUNT(*) AS shown,
+  SUM(i.outcome IN ('kept','top')) AS kept, SUM(i.buy_tap>0 OR i.share_tap>0) AS buys,
+  ROUND(100.0*SUM(i.outcome IN ('kept','top'))/COUNT(*),1) AS keep_pct,
+  SUM(i.pos<3 AND i.outcome IN ('kept','top')) AS top3_kept
+FROM rounds r JOIN round_ideas i ON i.list_id=r.list_id AND i.round=r.round
+WHERE r.arm!='' GROUP BY r.arm;
+```
+
+To stop the test, remove the `mlOrder()` call in `getIdeas` (app and beta); the model weights are
+copied into the pages as `MLP`, so a retrain needs them copied again.
