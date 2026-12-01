@@ -2058,10 +2058,13 @@ const keptAiNew=()=>{const sent=new Set(S.keptSent||[]);return S.items.filter(i=
    Details, a name or a device id. Skipped quietly if the service doesn't answer in 5 seconds. */
 async function keeperIdeas(){
   if(!AI_BASE||!logOn()||!S.ageOk||S.u13)return 0;
-  const kept=S.kept.map(byId).filter(i=>i&&!i.mine).map(i=>i.title),cut=S.items.filter(i=>i.status==="cut").map(i=>i.title);
+  /* Only idea titles from the app or the AI go out. Ideas typed in by the user ("Added by you") never do. */
+  const ours=S.items.filter(i=>!i.mine),ourT=new Set(ours.map(i=>i.title.toLowerCase()));
+  const kept=S.kept.map(byId).filter(i=>i&&!i.mine).map(i=>i.title),cut=ours.filter(i=>i.status==="cut").map(i=>i.title);
+  const seenT=[...ours.map(i=>i.title),...S.have.filter(t=>ourT.has(String(t).toLowerCase())||BANK_BY.has(t))];
   const ac=window.AbortController?new AbortController():null,tm=setTimeout(()=>ac&&ac.abort(),5000);let d;
   try{const r=await fetch(AI_BASE+"/rank",{method:"POST",headers:{"content-type":"application/json"},signal:ac?ac.signal:undefined,
-    body:JSON.stringify({n:2,proven:true,forWho:S.forWho,rel:S.forWho==="them"?S.rel||"":"",age:S.age||"",lean:S.lean||"",ints:S.ints,quiz:PAIRS.flatMap(p=>picks(p).map(o=>o[2])),budget:S.budget,kept,top:kept.slice(0,3),cut,seen:[...S.items.map(i=>i.title),...S.have].slice(-120)})});
+    body:JSON.stringify({n:2,proven:true,forWho:S.forWho,rel:S.forWho==="them"?S.rel||"":"",age:S.age||"",lean:S.lean||"",ints:S.ints,quiz:PAIRS.flatMap(p=>picks(p).map(o=>o[2])),budget:S.budget,kept,top:kept.slice(0,3),cut,seen:seenT.slice(-120)})});
     if(!r.ok)return 0;d=await r.json()}catch(e){return 0}finally{clearTimeout(tm)}
   learnFrom(d);
   const have=new Set([...S.items.map(i=>i.title.toLowerCase()),...S.have.map(h=>String(h).toLowerCase())]),mb=maxB();let c=0;
