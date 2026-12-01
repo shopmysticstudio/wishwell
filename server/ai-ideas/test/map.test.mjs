@@ -71,3 +71,11 @@ assert.equal(s, 200); assert.equal(b.error, "ai_failed");
 // At most 25 a call.
 assert.equal(T.mapItems({ items: Array.from({ length: 40 }, (_, i) => ({ t: "Idea " + i, c: "Tech" })) }).length, 25);
 console.log("map ok");
+
+// The Android app (5.1 and up) may ask public /rank for proven keepers, with no code; APP_RANK=off stops it; strangers are refused.
+env.BETA_ONLY = "false"; // as in wrangler.toml
+{ const [s, b] = await call("/rank", { n: 4, proven: true, ints: ["Space and science"], budget: "75", age: "adult" }, "", "https://localhost");
+  assert.equal(s, 200, JSON.stringify(b)); assert.ok(Array.isArray(b.ideas));
+  env.APP_RANK = "off"; assert.equal((await call("/rank", { n: 4, proven: true }, "", "https://localhost"))[0], 429); delete env.APP_RANK;
+  assert.notEqual((await call("/rank", { n: 4, proven: true }, "", "https://evil.example"))[0], 200, "unknown origins are refused"); }
+console.log("app /rank ok");
