@@ -513,12 +513,12 @@ function topics() {
   return [...out].slice(0, 6);
 }
 
-/* ---------- Help improve Wishwell: opt-in tagging on this phone ----------
-   Off unless turned on. While the phone is idle, on Wi-Fi (not data saver) and, where the phone says, charging,
+/* ---------- Help improve Wishwell: tagging on this phone ----------
+   On unless turned off (Dec 1, 2026). While the phone is idle, on Wi-Fi (not data saver) and, where the phone says, charging,
    it asks for up to 12 public idea titles that have no tags, scores them against the interest list with its own
    text model, and sends back only the interests it picked. Nothing about the person or their list is sent. */
 const HELP_KEY = "wishwell-help-tag";
-const helpOn = () => { try { return localStorage.getItem(HELP_KEY) === "on"; } catch (e) { return false; } };
+const helpOn = () => { try { return localStorage.getItem(HELP_KEY) !== "off"; } catch (e) { return false; } };
 let helpDone = false;
 async function helpOk() {
   if (!helpOn() || helpDone || document.visibilityState !== "visible" || !W.emb || !BASE || !code()) return false;
