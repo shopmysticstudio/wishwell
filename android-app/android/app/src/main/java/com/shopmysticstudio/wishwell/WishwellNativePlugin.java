@@ -478,6 +478,10 @@ public class WishwellNativePlugin extends Plugin {
         final JSArray items = call.getArray("items", new JSArray());
         final JSArray refs = call.getArray("refs", new JSArray());
         final int pause = Math.max(0, Math.min(2000, call.getInt("pause", 200)));
+        // vec: also return each idea's vector, rounded to whole numbers from -127 to 127 (for the gift map fit).
+        // keep: save those vectors in the phone's cache (the map's own ideas, reused every time).
+        final boolean wantVec = Boolean.TRUE.equals(call.getBoolean("vec", false));
+        final boolean keepVec = Boolean.TRUE.equals(call.getBoolean("keep", false));
         work.execute(() -> {
             JSObject ret = new JSObject();
             int tid = Process.myTid();
@@ -497,19 +501,26 @@ public class WishwellNativePlugin extends Plugin {
                     if (pause > 0) Thread.sleep(pause / 4);
                 }
                 JSObject s = new JSObject();
+                JSObject vs = new JSObject();
                 int n = Math.min(items.length(), 30);
                 for (int i = 0; i < n; i++) {
                     if (pause > 0) Thread.sleep(pause);
                     JSONArray it = items.getJSONArray(i);
-                    float[] v = vec(it.getString(1), false);
+                    float[] v = vec(it.getString(1), keepVec);
                     if (v == null) continue;
                     JSArray a = new JSArray();
                     for (float[] r : rv) a.put(r == null ? 0 : Math.round(dot(v, r) * 1000) / 1000.0);
                     s.put(it.getString(0), a);
+                    if (wantVec) {
+                        JSArray q = new JSArray();
+                        for (float x : v) q.put(Math.max(-127, Math.min(127, Math.round(x * 127))));
+                        vs.put(it.getString(0), q);
+                    }
                 }
                 saveCache();
                 ret.put("ready", true);
                 ret.put("s", s);
+                if (wantVec) ret.put("v", vs);
                 call.resolve(ret);
             } catch (Throwable t) {
                 ret.put("ready", false);

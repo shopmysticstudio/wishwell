@@ -375,7 +375,7 @@ const logOn=()=>!!LOG_URL&&S.track!==false;
 function newLid(){let a;try{a=crypto.getRandomValues(new Uint8Array(16))}catch(e){a=Array.from({length:16},()=>Math.floor(Math.random()*256))}return Array.from(a,x=>x.toString(16).padStart(2,"0")).join("")}
 function logSend(body){try{fetch(LOG_URL,{method:"POST",headers:{"content-type":"text/plain"},body:JSON.stringify(body),keepalive:true}).catch(()=>{})}catch(e){}}
 const logCtx=()=>({fw:S.forWho,rel:S.forWho==="them"?S.rel||"":"",age:S.age,lean:S.lean,style:S.style,budget:S.budget,ints:S.ints,quiz:Object.keys(S.quiz).filter(id=>PAIRS.some(p=>p.id===id)).map(id=>id+"="+S.quiz[id]),det:!!String(S.notes||"").trim()});
-const logIdea=i=>({p:i.lp,t:i.title,c:i.cat,src:i.src==="AI pick"?"ai":"starter",lo:i.lo,hi:i.hi});
+const logIdea=i=>({p:i.lp,t:i.title,c:i.cat,src:i.keeper?"keeper":i.src==="AI pick"?"ai":"starter",lo:i.lo,hi:i.hi});
 const logSrc=its=>{const ai=its.some(i=>i.src==="AI pick"),st=its.some(i=>i.src!=="AI pick");return ai&&st?"mixed":ai?"ai":"starter"};
 const logOut=i=>{const k=S.kept.indexOf(i.id);const o=i.status==="kept"?(k>=0&&k<3?"top":"kept"):i.status==="cut"||i.status==="have"?i.status:"none";return[o,i.status==="kept"&&k>=0?k+1:0]};
 function logRound(){
@@ -1855,10 +1855,16 @@ const shared=(a,b)=>{let n=0;a.forEach(x=>{if(b.has(x))n++});return n};
 /* Learned category scores: how much more or less often each kind of gift is kept where it was shown, smoothed,
    -1.5 to 1.5 (round log, Nov 30, 2026). Also: ideas shown 12 or more times and never kept (retired) and ideas
    people often already have (moved down). A snapshot that ships with the app; refresh it before each release. */
-const LEARN={cats:{Room:0.7,Books:0.2,Tech:0.2,Outdoors:-0.3,Art:-0.2,Music:-1.2,Science:-0.7,Food:-0.3,Making:0.1,Style:-0.6,Gaming:0,Sports:-0.7,Other:0.5,Beauty:-0.1,Experiences:0.9},
+const LEARN0={cats:{Room:0.7,Books:0.2,Tech:0.2,Outdoors:-0.3,Art:-0.2,Music:-1.2,Science:-0.7,Food:-0.3,Making:0.1,Style:-0.6,Gaming:0,Sports:-0.7,Other:0.5,Beauty:-0.1,Experiences:0.9},
  retire:["cozy faux fur throw blanket","space poster","bike bell","custom phone wallet","customized phone case","music journal","personalized cozy throw blanket","diy painting kit","astronomy book","custom phone stand","outdoor bike light","bike helmet","diy mosaic art kit"],
  low:["wireless earbuds","beard trimmer","bike lock","gaming keyboard","smart water bottle","coffee maker","gaming headset","desk clock","fitness tracker","mini projector","noise canceling headphones","tablet","ergonomic desk chair","portable power bank","indoor herb garden","gaming console"]};
-let LSETS=null;const lsets=()=>LSETS||(LSETS={retire:new Set(LEARN.retire),low:new Set(LEARN.low)});
+/* Fresh scores come back with proven keepers (below); the last copy is kept on the phone. */
+let LEARN=LEARN0;try{const j=JSON.parse(localStorage.getItem("wishwell-learn")||"null");if(j&&j.cats&&Object.keys(j.cats).length)LEARN=j}catch(e){}
+let LSETS=null;const lsets=()=>LSETS||(LSETS={retire:new Set(LEARN.retire||[]),low:new Set(LEARN.low||[])});
+function learnFrom(d){if(!d||!d.cats||typeof d.cats!=="object"||!Object.keys(d.cats).length)return;
+  const cats={};for(const c in d.cats){const v=+d.cats[c];if(CATS[c]&&Number.isFinite(v))cats[c]=Math.max(-1.5,Math.min(1.5,v))}
+  const list=a=>Array.isArray(a)?a.filter(x=>typeof x==="string").map(ikey).slice(0,500):[];
+  LEARN={cats,retire:list(d.retire),low:list(d.low)};LSETS=null;try{localStorage.setItem("wishwell-learn",JSON.stringify(LEARN))}catch(e){}}
 const catNudge=c=>+(LEARN.cats||{})[c]||0;
 const ikey=t=>String(t||"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim().slice(0,80);
 /* Broad kinds: a round holds at most one of each (a book light is a light, not a book). Same list as the AI service. */
@@ -2045,6 +2051,24 @@ function bankIdeas(n){
 }
 /* AI ideas kept since the last round, so the idea pool counts each keep once */
 const keptAiNew=()=>{const sent=new Set(S.keptSent||[]);return S.items.filter(i=>i.status==="kept"&&i.src==="AI pick"&&!sent.has(i.title)).map(i=>i.title).slice(0,40)};
+/* Proven keepers (Dec 1, Leo: "Yes I want the app to help train it"): ideas many people with picks like these kept.
+   Up to 2 lead each round. Only with sharing anonymous choices on and for 13 and up: the phone sends the quiz answers
+   (who it's for, age range, lean, interests, quiz picks, budget) and the titles seen, circled and cut, never the
+   Details, a name or a device id. Skipped quietly if the service doesn't answer in 5 seconds. */
+async function keeperIdeas(){
+  if(!AI_BASE||!logOn()||!S.ageOk||S.u13)return 0;
+  const kept=S.kept.map(byId).filter(i=>i&&!i.mine).map(i=>i.title),cut=S.items.filter(i=>i.status==="cut").map(i=>i.title);
+  const ac=window.AbortController?new AbortController():null,tm=setTimeout(()=>ac&&ac.abort(),5000);let d;
+  try{const r=await fetch(AI_BASE+"/rank",{method:"POST",headers:{"content-type":"application/json"},signal:ac?ac.signal:undefined,
+    body:JSON.stringify({n:2,proven:true,forWho:S.forWho,rel:S.forWho==="them"?S.rel||"":"",age:S.age||"",lean:S.lean||"",ints:S.ints,quiz:PAIRS.flatMap(p=>picks(p).map(o=>o[2])),budget:S.budget,kept,top:kept.slice(0,3),cut,seen:[...S.items.map(i=>i.title),...S.have].slice(-120)})});
+    if(!r.ok)return 0;d=await r.json()}catch(e){return 0}finally{clearTimeout(tm)}
+  learnFrom(d);
+  const have=new Set([...S.items.map(i=>i.title.toLowerCase()),...S.have.map(h=>String(h).toLowerCase())]),mb=maxB();let c=0;
+  (d&&Array.isArray(d.ideas)?d.ideas:[]).forEach(o=>{if(c>=2||!o||!o.title)return;const t=String(o.title).replace(/\bdiy\b/gi,"DIY").replace(/^./,x=>x.toUpperCase()).slice(0,80),lt=t.toLowerCase();
+    if(have.has(lt)||/https?:|www\./.test(lt)||+o.hi>mb||lsets().retire.has(ikey(t)))return;have.add(lt);
+    const it=addItem({title:t,cat:o.category,lo:o.lo,hi:o.hi,why:"Lots of people with picks like yours kept this",src:"Starter idea"});it.keeper=1;it.pool=1;it.ord=it.no-1000;c++});
+  return c;
+}
 /* One AI call makes a bigger batch. The same rules that rank the starter ideas order it (interests, quiz, what they
    cut, age, learned category scores), this round shows the best, and the rest wait for the next round, so one
    AI call serves two rounds. */
@@ -2126,6 +2150,8 @@ function thinkShow(tm,ideas,min){
 async function getIdeas(){
   if(busy)return;busy=true;S.round=(S.round||0)+1;const mb=$("#moreBtn");mb.disabled=true;
   const msg=$("#msg");msg.innerHTML="";let got=0,note="";const wasAi=aiOn();
+  // Up to 2 proven keepers lead the round; they load while the rest is picked.
+  const kp=keeperIdeas().catch(()=>0);
   // Last round's AI batch serves this round when enough of it is left, with no new AI call. The map still plays.
   let spare=0;if(wasAi){spare=spareIdeas(6);got=spare;if(spare){S.m.aiSpare=(S.m.aiSpare||0)+1;const tm=thinkOpen();
     if(tm){mb.textContent="Thinking...";helpBoost(true);await thinkShow(tm,S.items.filter(i=>i.round===S.round&&i.src==="AI pick"),2500)}}}
@@ -2144,7 +2170,8 @@ async function getIdeas(){
       if(c==="not_granted")sample=null}
     await thinkShow(tm,got?S.items.filter(i=>i.round===S.round&&i.src==="AI pick"):[]);
   }
-  // Every round has 8: starter ideas fill whatever the AI didn't.
+  got+=await kp;
+  // Every round has 8: starter ideas fill whatever the AI and keepers didn't.
   if(got<8){const tm=wasAi?null:thinkOpen(),t0=Date.now();if(tm){mb.textContent="Thinking...";tm.o.querySelector(".tmcap").textContent="Finding ideas near you on the gift map."}
     await loadPoolRows();await loadMapF();await embScore();const b=bankIdeas(8-got);got+=b;
     if(tm){helpBoost(true);await helpWait(Math.max(0,1200-(Date.now()-t0)));await thinkShow(tm,b?S.items.filter(i=>i.round===S.round&&i.src==="Starter idea"):[],2500)}if(!got)msg.innerHTML=isKid(S.age)?`<p class="note">${POOLB.length?"That's every idea for young kids so far. Try another age, or more details on the Start page.":"Ideas for young kids come with the idea list, which hasn't loaded yet. Open the gift map once with a connection, then tap More ideas."}</p>`:`<p class="note">You've seen every starter idea for these interests. Add more details on the Start page.</p>`}
@@ -2422,7 +2449,7 @@ function shortBox(){const el=$("#shortBox");if(!el)return;const k=S.kept.map(byI
 function render(){
   syncKept();renderCounts();shortBox();
   if(onScreen("ideas")){
-    const vis=S.items.filter(i=>i.status!=="cut"&&i.status!=="have").sort((a,b)=>(b.round||0)-(a.round||0)||a.no-b.no);
+    const vis=S.items.filter(i=>i.status!=="cut"&&i.status!=="have").sort((a,b)=>(b.round||0)-(a.round||0)||(a.ord??a.no)-(b.ord??b.no));
     $("#ideaGrid").innerHTML=vis.length?vis.map(cardHtml).join(""):EMPTY_IDEAS;
     renderBins();
     const bits=[S.forWho==="me"?"For "+(S.name||"you"):"For "+(S.name||"someone else")];if(S.ints.length)bits.push(S.ints.join(", "));
@@ -2568,6 +2595,62 @@ const helpLater=ms=>{helpNext=Date.now()+ms;return false};
    round). Battery saver, data saver, a warm phone, low battery and the service's own wait still stop it. */
 let helpFast=false;
 function helpBoost(on){helpFast=!!on;if(on)helpTag()}
+/* Gift map placement (Dec 1, same as the beta's helper): the phone fits a small model from its own text vectors
+   to the ideas the AI already placed on the map (up to 240 of them, from the idea list inside the app or the newer
+   copy on the phone), checks it on a fifth it held back, and only when it gets close enough does it also place each
+   sorted idea on the map (hands-on, social, lasting, outdoor, skill, ages). The service keeps a place once 2
+   networks agree. The vectors for the map's own ideas are made once, a few at a time, and kept on the phone. */
+const HM_VEC="wishwell-help-vec-v1",HM_MAX=240,HM_F=["hands","social","lasting","outdoor","skill"],HM_T=[...HM_F,"a0","a1","a2"];
+let hmFit=null,hmRows=null;
+const hmHash=t=>{let h=0;for(let i=0;i<t.length;i++)h=(Math.imul(h,31)+t.charCodeAt(i))|0;return h>>>0};
+const hmUnit=v=>{let s=0;for(const x of v)s+=x*x;s=Math.sqrt(s)||1;return v.map(x=>x/s)};
+const hmDot=(a,b)=>{let s=0;for(let i=0;i<a.length;i++)s+=a[i]*b[i];return s};
+function hmSolve(A,b){const n=b.length,M=A.map((r,i)=>[...r,b[i]]);
+  for(let c=0;c<n;c++){let p=c;for(let r=c+1;r<n;r++)if(Math.abs(M[r][c])>Math.abs(M[p][c]))p=r;
+    [M[c],M[p]]=[M[p],M[c]];const d=M[c][c]||1e-9;
+    for(let r=0;r<n;r++)if(r!==c){const k=M[r][c]/d;if(k)for(let j=c;j<=n;j++)M[r][j]-=k*M[c][j]}}
+  return M.map((r,i)=>r[n]/(r[i]||1e-9))}
+// One fit per target on the same inputs: (X'X + lam I) w = X'y; the last input is the constant and isn't shrunk.
+function hmRidge(X,Ys,lam){const d=X[0].length,A=Array.from({length:d},()=>new Float64Array(d));
+  for(const x of X)for(let i=0;i<d;i++){const xi=x[i];if(xi)for(let j=0;j<d;j++)A[i][j]+=xi*x[j]}
+  for(let i=0;i<d-1;i++)A[i][i]+=lam;
+  return Ys.map(y=>{const b=new Float64Array(d);X.forEach((x,n)=>{for(let i=0;i<d;i++)b[i]+=x[i]*y[n]});return hmSolve(A.map(r=>Array.from(r)),Array.from(b))})}
+const hmY=(f,t)=>t[0]==="a"?(f.age[+t[1]]?1:0):f[t];
+function hmGuess(w,x){const pr=t=>hmDot(w[t],x),f={age:[0,1,2].map(i=>pr("a"+i)>=0.5?1:0)};
+  if(!f.age.some(Boolean))f.age=[0,1,1];
+  for(const k of HM_F)f[k]=Math.max(0,Math.min(4,Math.round(pr(k))));return f}
+function hmMake(rows){
+  if(rows.length<80)return false;
+  const fit=rs=>{const w=hmRidge(rs.map(r=>r.x),HM_T.map(t=>rs.map(r=>hmY(r.f,t))),3);return Object.fromEntries(HM_T.map((t,i)=>[t,w[i]]))};
+  const held=r=>hmHash(r.k)%5===0,tr=rows.filter(r=>!held(r)),te=rows.filter(held);
+  if(tr.length<60||te.length<15)return false;
+  const w1=fit(tr);let err=0,n=0,ok=0;
+  for(const r of te){const g=hmGuess(w1,r.x);for(const k of HM_F){err+=Math.abs(g[k]-r.f[k]);n++}if(g.age.every((v,i)=>v===(r.f.age[i]?1:0)))ok++}
+  const mae=err/n,acc=ok/te.length;hmMake.last={n:rows.length,mae,acc};
+  return mae<=0.9&&acc>=0.6?{w:fit(rows),mae,acc}:false}
+// The map's AI-placed ideas, sorted by key so every phone trains on the same ones.
+function hmPool(){let d=null;try{const c=JSON.parse(localStorage.getItem(PKEY)||"null");if(c&&c.d&&Array.isArray(c.d.pool))d=c.d}catch(e){}
+  return d}
+async function hmTrain(){
+  if(hmFit!==null)return hmFit;
+  let d=hmPool();if(!d){try{const r=await fetch("map/pool.json",{cache:"no-cache"});if(r.ok)d=await r.json()}catch(e){}}
+  if(!d||!Array.isArray(d.pool)||!d.f)return null;
+  const f=d.f,pool=d.pool.filter(p=>p&&p.k&&p.t&&f[p.k]&&Array.isArray(f[p.k].age)&&f[p.k].age.length===3&&HM_F.every(k=>Number.isFinite(f[p.k][k])))
+    .sort((a,b)=>a.k<b.k?-1:1).slice(0,HM_MAX);
+  let saved={};try{saved=JSON.parse(localStorage.getItem(HM_VEC)||"{}")}catch(e){}
+  const keep={},todo=[];pool.forEach(p=>{const k=String(p.k).slice(0,80);if(Array.isArray(saved[k]))keep[k]=saved[k];else todo.push(p)});
+  for(let j=0;j<todo.length;j+=HELP_CHUNK){
+    while(busy&&!helpFast&&helpGo())await helpWait(250);
+    if(!helpGo()){try{localStorage.setItem(HM_VEC,JSON.stringify(keep))}catch(e){}return null}
+    const part=todo.slice(j,j+HELP_CHUNK);
+    const r=await nat("sims",{items:part.map(p=>[String(p.k).slice(0,80),String(p.t).slice(0,80)+". "+String(p.c||"")]),refs:[],vec:true,keep:true,pause:helpFast?0:HELP_PAUSE},15000).catch(()=>null);
+    if(!r||!r.ready||!r.v)return null;
+    part.forEach(p=>{const k=String(p.k).slice(0,80),q=r.v[k];if(Array.isArray(q))keep[k]=q});
+  }
+  try{localStorage.setItem(HM_VEC,JSON.stringify(keep))}catch(e){}
+  hmRows=pool.filter(p=>keep[String(p.k).slice(0,80)]).map(p=>({k:p.k,x:[...hmUnit(keep[String(p.k).slice(0,80)]),1],f:f[p.k]}));
+  return hmFit=hmMake(hmRows);
+}
 /* One batch: up to 30 ideas from the service, sorted 5 at a time, then one upload. True when it sorted some. */
 async function helpBatch(){
   const st=await nat("deviceState",{},2000).catch(()=>null);
@@ -2582,15 +2665,18 @@ async function helpBatch(){
     const d=await r.json();items=(d&&Array.isArray(d.items)?d.items:[]).filter(it=>it&&it.k&&it.t).slice(0,HELP_BATCH);rest=waitMs(d,600000)}
   catch(e){return helpLater(Math.min(1800000,60000*2**helpErr++))}
   if(!items.length)return helpLater(rest);
+  const fit=await hmTrain().catch(()=>null);
   const refs=INTS.map(i=>i[0]+": "+i[1]),votes=[];
   for(let j=0;j<items.length;j+=HELP_CHUNK){
     while(busy&&!helpFast&&helpGo())await helpWait(250);
     if(!helpGo())break;
     const part=items.slice(j,j+HELP_CHUNK);
-    const r=await nat("sims",{items:part.map(it=>[String(it.k).slice(0,80),String(it.t).slice(0,80)+". "+String(it.c||"")]),refs,pause:helpFast?0:HELP_PAUSE},15000).catch(()=>null);
+    const r=await nat("sims",{items:part.map(it=>[String(it.k).slice(0,80),String(it.t).slice(0,80)+". "+String(it.c||"")]),refs,vec:!!fit,pause:helpFast?0:HELP_PAUSE},15000).catch(()=>null);
     if(!r||!r.ready||!r.s)return helpLater(600000);
-    part.forEach(it=>{const a=r.s[String(it.k).slice(0,80)];if(!a)return;
-      votes.push({k:it.k,i:a.map((v,n)=>[INTS[n][0],v]).filter(x=>x[1]>=0.3).sort((x,y)=>y[1]-x[1]).slice(0,3).map(x=>x[0])})});
+    part.forEach(it=>{const k=String(it.k).slice(0,80),a=r.s[k];if(!a)return;
+      const ints=a.map((v,n)=>[INTS[n][0],v]).filter(x=>x[1]>=0.3).sort((x,y)=>y[1]-x[1]).slice(0,3).map(x=>x[0]);
+      const q=fit&&r.v&&r.v[k],f=Array.isArray(q)?hmGuess(fit.w,[...hmUnit(q),1]):null;
+      if(f){f.ints=ints;votes.push({k:it.k,i:ints,f})}else votes.push({k:it.k,i:ints})});
   }
   if(!votes.length)return false;
   try{const r=await helpPost("/tagvotes",{votes});if(r.status===429){const d=await r.json().catch(()=>null);helpLater(waitMs(d,60000))}}catch(e){}
