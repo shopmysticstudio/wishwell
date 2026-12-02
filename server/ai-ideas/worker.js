@@ -2466,14 +2466,24 @@ async function handle(request, env, ctx) {
         // Optional work: nothing to hand out past the day's read budget.
         if (!await readsOk(env)) return reply({ items: [] }, 200);
         const snap = await poolSnap(env, later).catch(() => null);
-        return reply({ items: snap ? await tagWork(env.DB, snap) : [] }, 200);
+        // Leaves out ideas this network already sorted (Dec 2: the beta now asks again every 20 seconds).
+        const net = (await sha("wishwell-net:" + network(ip))).slice(0, 20);
+        return reply({ items: snap ? await tagWork(env.DB, snap, 12, net) : [] }, 200);
       }
       if (path === "/tagvotes") {
         if (env.HITS && typeof env.HITS.limit === "function") {
           try { const { success } = await env.HITS.limit({ key: "tagv:" + network(ip) }); if (!success) return reply({ error: "rate_limited" }, 429); } catch (e) {}
         }
         await runAll(env.DB, VOTE_TABLES.map(q => env.DB.prepare(q)));
-        const st = voteStatements(env.DB, raw);
+        // A network's tag vote on an idea counts once ever, as on the public site (Dec 2).
+        const net = (await sha("wishwell-net:" + network(ip))).slice(0, 20), fresh = [];
+        for (const v of (Array.isArray(raw && raw.votes) ? raw.votes : []).slice(0, 12)) {
+          const k = ideaKey(v && v.k);
+          if (!k || TAGS[k] || fresh.some(f => ideaKey(f.k) === k)) continue;
+          const got = await env.DB.prepare("INSERT OR IGNORE INTO tag_voters (key, net) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM ideas WHERE key = ?1) RETURNING key").bind(k, net).first();
+          if (got) fresh.push(v);
+        }
+        const st = voteStatements(env.DB, { votes: fresh });
         if (st.length) await runAll(env.DB, st);
         await mapVotes(env.DB, raw, await voterId(network(ip), request.headers.get("x-device-id")), 12);
         return new Response(null, { status: 204, headers: cors });

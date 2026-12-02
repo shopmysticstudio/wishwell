@@ -22,8 +22,8 @@ const AI = { async run() { aiCalls++; return { response: JSON.stringify([
   { title: "Bluey play house", category: "Other", lo: 40, hi: 60, why: "x", search: "x" },
   { title: "Family board game", category: "Gaming", lo: 20, hi: 35, why: "Game night", search: "board game" }]), usage: { neurons: 30 } }; } };
 const env = { AI, KV, DB, BETA_CODE: "TESTCODE12", BETA_ONLY: "false", ALLOWED_ORIGINS: "https://shopmysticstudio.github.io" };
-const call = async (path, body, code = "TESTCODE12") => {
-  const h = { Origin: "https://shopmysticstudio.github.io", "content-type": "application/json", "CF-Connecting-IP": "1.2.3.4" };
+const call = async (path, body, code = "TESTCODE12", ip = "1.2.3.4") => {
+  const h = { Origin: "https://shopmysticstudio.github.io", "content-type": "application/json", "CF-Connecting-IP": ip };
   if (code) h["x-beta-code"] = code;
   const later = [];
   const r = await worker.fetch(new Request("https://w.example" + path, { method: "POST", body: JSON.stringify(body), headers: h }), env, { waitUntil(p) { later.push(p); } });
@@ -130,10 +130,15 @@ assert.equal(s, 200); assert.ok(b.items.some(i => i.k === "glow yo yo")); assert
 assert.equal((await call("/tagwork", {}, ""))[0], 200, "public website may help");
 for (let i = 0; i < 1; i++) assert.equal((await call("/tagvotes", { votes: [{ k: "Glow yo yo", i: ["Friends and parties", "Bogus"] }, { k: "Not an idea", i: ["Tech"] }] }))[0], 204);
 assert.deepEqual(await worker._test.agreedVotes(env.DB), {}, "one vote is not enough");
+// Dec 2: a network's vote counts once, so a beta page that asks every 20 seconds can't agree with itself.
 await call("/tagvotes", { votes: [{ k: "glow yo yo", i: ["Friends and parties"] }] });
+assert.deepEqual(await worker._test.agreedVotes(env.DB), {}, "the same network again does not count");
+[s, b] = await call("/tagwork", {});
+assert.ok(!b.items.some(i => i.k === "glow yo yo"), "ideas this network sorted are not handed out again");
+await call("/tagvotes", { votes: [{ k: "glow yo yo", i: ["Friends and parties"] }] }, "TESTCODE12", "5.6.7.8");
 assert.deepEqual(await worker._test.agreedVotes(env.DB), { "glow yo yo": ["Friends and parties"] });
 assert.equal(sql.prepare("SELECT COUNT(*) n FROM tag_subs WHERE key = 'not an idea'").get().n, 0, "votes for unknown ideas are dropped");
-for (let i = 0; i < 2; i++) await call("/tagvotes", { votes: [{ k: "glow yo yo", i: ["Tech"] }] });
+for (const ip of ["9.8.7.1", "9.8.7.2"]) await call("/tagvotes", { votes: [{ k: "glow yo yo", i: ["Tech"] }] }, "TESTCODE12", ip);
 assert.deepEqual(await worker._test.agreedVotes(env.DB), {}, "2 of 4 is not 60 percent");
 
 // Swipe link: the giver stores a deck, the person swipes once without a code, the giver reads it back.
