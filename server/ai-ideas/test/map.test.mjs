@@ -78,4 +78,13 @@ env.BETA_ONLY = "false"; // as in wrangler.toml
   assert.equal(s, 200, JSON.stringify(b)); assert.ok(Array.isArray(b.ideas));
   env.APP_RANK = "off"; assert.equal((await call("/rank", { n: 4, proven: true }, "", "https://localhost"))[0], 429); delete env.APP_RANK;
   assert.notEqual((await call("/rank", { n: 4, proven: true }, "", "https://evil.example"))[0], 200, "unknown origins are refused"); }
+// Wildcard (1 in 18 ideas): a well loved idea that nothing they said points to, flagged wild.
+sql.exec(`INSERT INTO ideas (key, title, category, lo_sum, hi_sum, shown, kept, top, cut, first_day, last_day) VALUES
+ ('pottery wheel kit','Pottery wheel kit','Making',40,60,4,4,2,0,'2026-11-01','2026-11-02')`);
+{ const ask = ints => call("/rank", { n: 1, wild: true, ints, budget: "75", age: "adult" }, "", "https://localhost");
+  let w = (await ask(["Space and science"]))[1].ideas;
+  assert.equal(w.length, 1, JSON.stringify(w)); assert.equal(w[0].wild, 1); assert.equal(w[0].title, "Pottery wheel kit");
+  assert.ok(!w.some(i => i.title === "Moon lamp"), "an idea that matches their interests is not a wildcard");
+  w = (await ask(["Making"]))[1].ideas;
+  assert.ok(!w.some(i => i.title === "Pottery wheel kit"), "not a wildcard when it is one of their interests"); }
 console.log("app /rank ok");

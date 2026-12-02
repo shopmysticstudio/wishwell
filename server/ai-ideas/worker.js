@@ -194,6 +194,8 @@ function readPayload(raw) {
     rel: p.forWho === "them" && Object.prototype.hasOwnProperty.call(RELS, String(p.rel)) ? String(p.rel) : "",
     // /rank: only ideas many people kept (the "proven keepers" that go first in an AI round).
     proven: p.proven === true || p.proven === 1,
+    // /rank: one wildcard instead (1 in every 18 ideas, Leo Dec 2, 2026), see rankPool.
+    wild: p.wild === true || p.wild === 1,
     age: Object.prototype.hasOwnProperty.call(AGES, String(p.age)) ? String(p.age) : "",
     lean: Object.prototype.hasOwnProperty.call(LEANS, String(p.lean)) ? String(p.lean) : "",
     ints: list(p.ints, 15, 30),
@@ -221,8 +223,9 @@ function budgetRule(b) {
   return `Hard limit: every gift must typically cost $${b} or less. Both "lo" and "hi" must be at or under ${b}. Use honest typical store prices: if something usually costs more than $${b}, leave it out instead of lowering its price.`;
 }
 
-// Beta: 1 wildcard in every 6 ideas, and at most this many ideas from one category per round.
-const wildCount = n => n >= 6 ? Math.floor(n / 6) : 0;
+// Beta: 1 wildcard in every 18 ideas (Leo, Dec 2, 2026; was 6). Rounds are at most MAX_IDEAS (16), so AI rounds
+// get none; the site asks /rank for one ({wild: true}) once 17 other ideas have gone by.
+const wildCount = n => n >= 18 ? Math.floor(n / 18) : 0;
 const catCap = n => Math.max(2, Math.ceil(n / 4));
 // Beta: words capitalized in the middle of a sentence in the details are names (a band, a show, a team,
 // a store), so ideas with them in the title are dropped. The first word of a sentence is skipped.
@@ -1822,6 +1825,13 @@ function rankPool(data, q, n) {
     for (const c of cutW) { let k = 0; for (const w of tw) if (c.has(w)) k++; if (k >= 2 || (k === 1 && tw.size === 1)) s -= 6; }
     if (t && t.k && cutKinds.has(t.k)) s -= 6;
     if (t && t.k && seenKinds.has(t.k)) s -= 1.5;
+    // Wildcard (1 in every 18 ideas, Leo Dec 2, 2026): something other people loved that nothing they said
+    // points to (no interest, detail word or kept word matches, nothing like a cut or an idea they saw).
+    if (q.wild) {
+      const loved = p.kept + p.top;
+      if (s === 0 && !picked(p.c) && (proven[p.k] || (loved >= 2 && loved > p.cut)) && !lowSet.has(p.k)) scored.push([loved + p.top + (proven[p.k] ? 3 : 0) + Math.random() * 2, p, kindOf(t, p.t)]);
+      continue;
+    }
     s += (p.kept + 2 * p.top - p.cut) / (p.kept + p.top + p.cut + 4);
     // What happened where people saw it: proven keepers up, "already have it" down, learned category scores.
     if (proven[p.k]) s += 2 + 4 * proven[p.k];
@@ -1842,6 +1852,7 @@ function rankPool(data, q, n) {
     cats[p.c] = (cats[p.c] || 0) + 1; kinds.add(kind);
     const o = p.seed ? { title: p.t, category: p.c, lo: p.lo, hi: p.hi, seed: 1 } : { title: p.t, category: p.c, lo: p.lo, hi: p.hi };
     if (proven[p.k]) o.proven = 1;
+    if (q.wild) o.wild = 1;
     out.push(o);
   }
   return out;

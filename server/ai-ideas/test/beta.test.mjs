@@ -1,4 +1,4 @@
-// Beta round rules: 1 wildcard in every 6 ideas, a cap per category, no band or show names from the
+// Beta round rules: 1 wildcard in every 18 ideas (so none in an AI round; /rank serves them), a cap per category, no band or show names from the
 // details, and the keep rate view. The live app (no beta code) keeps the old rules.
 // Run: node server/ai-ideas/test/beta.test.mjs   (Node 22 or newer)
 import assert from "node:assert/strict";
@@ -8,14 +8,15 @@ const dir = process.argv[2] || new URL("..", import.meta.url).pathname.replace(/
 const worker = (await import(dir + "/worker.js")).default;
 const { wildCount, catCap, properNames, buildMessages, parseIdeas, readPayload } = worker._test;
 
-assert.equal(wildCount(5), 0); assert.equal(wildCount(6), 1); assert.equal(wildCount(10), 1); assert.equal(wildCount(12), 2);
+assert.equal(wildCount(6), 0); assert.equal(wildCount(16), 0); assert.equal(wildCount(18), 1); assert.equal(wildCount(36), 2);
 assert.equal(catCap(8), 2); assert.equal(catCap(10), 3);
 assert.deepEqual([...properNames("Loves Paramore and Shinedown. Cats are her thing, plus Dunkin on Mondays")].sort(), ["dunkin", "paramore", "shinedown"]);
 assert.deepEqual([...properNames("Loves weather, cats and easy puzzles")], []);
 
 const q = (extra, beta) => Object.assign(readPayload({ n: 6, forWho: "them", budget: "any", ints: ["Music"], ...extra }), { beta });
-// Prompt: only beta asks for a wildcard and bans band names.
-assert.match(buildMessages(q({}, true))[1].content, /Exactly 1 of the ideas is a wildcard/);
+// Prompt: only beta bans band names; a normal round (16 at most) asks for no wildcard.
+assert.doesNotMatch(buildMessages(q({}, true))[1].content, /wildcard/);
+assert.match(buildMessages(Object.assign(q({}, true), { n: 18 }))[1].content, /Exactly 1 of the ideas is a wildcard/);
 assert.match(buildMessages(q({}, true))[1].content, /band, singer, artist/);
 assert.doesNotMatch(buildMessages(q({}, false))[1].content, /wildcard|band, singer/);
 
@@ -25,13 +26,12 @@ const items = [
   idea("Record display frame", "Music"), idea("Paramore vinyl record", "Music"), idea("Turntable cleaning kit", "Music"),
   idea("Vinyl storage crate", "Music"), idea("Concert poster frame", "Music"), idea("Pottery wheel kit", "Making", true),
   idea("Terrarium kit", "Making", true), idea("Guitar pick punch", "Making"), idea("Desk speaker", "Tech")];
-// Beta: Paramore dropped as a name, Music capped at 2 (n 6), one wildcard placed fourth.
+// Beta: Paramore dropped as a name, Music capped at 2 (n 6), and no wildcard flag kept in a 6 idea round.
 let ideas = parseIdeas(reply(items), q({ notes: "Loves Paramore" }, true));
 assert.equal(ideas.length, 6);
 assert.ok(!ideas.some(i => /Paramore/.test(i.title)));
 assert.equal(ideas.dropped.brand, 1);
-assert.equal(ideas.filter(i => i.wild).length, 1);
-assert.equal(ideas[3].title, "Pottery wheel kit");
+assert.equal(ideas.filter(i => i.wild).length, 0);
 assert.ok(ideas.filter(i => i.category === "Music").length <= 3, "spares fill in only when short");
 // Short round: capped ideas come back in so the round still has n ideas.
 ideas = parseIdeas(reply(items.slice(0, 5)), q({}, true));
