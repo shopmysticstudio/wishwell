@@ -574,15 +574,21 @@ function mapGuess(w, x) {
   for (const k of MAPF) f[k] = Math.max(0, Math.min(4, Math.round(pr(k))));
   return f;
 }
+// Since Dec 2 (Leo: "just a rate of voting") it keeps going while the page is open: a batch every HELP_GAP_S seconds (20, Leo).
+const HELP_GAP_S = 20;
+let helpT = 0;
+const helpAgain = () => { clearTimeout(helpT); helpT = setTimeout(() => idle(helpTag), HELP_GAP_S * 1000); };
 async function helpTag() {
   if (!(await helpOk())) return;
   helpDone = true;
+  let go = false;
   try {
     const hd = { "content-type": "application/json", "x-beta-code": code() };
     try { const dv = localStorage.getItem("wishwell-device") || ""; if (/^[A-Za-z0-9_-]{16,64}$/.test(dv)) hd["x-device-id"] = dv; } catch (e) {}
     const r = await fetch(BASE + "/tagwork", { method: "POST", headers: hd, body: "{}" });
     if (!r.ok) return;
     const items = ((await r.json()).items || []).slice(0, 12);
+    if (!items.length) return;
     if (!intV) intV = INTS.map(i => [i[0], vec(i[0] + ": " + i[1])]).filter(x => x[1]);
     const votes = [];
     for (const it of items) {
@@ -593,9 +599,13 @@ async function helpTag() {
       if (f) f.ints = ints;
       votes.push(f ? { k: it.k, i: ints, f } : { k: it.k, i: ints });
     }
-    if (votes.length) fetch(BASE + "/tagvotes", { method: "POST", headers: hd, body: JSON.stringify({ votes }) }).catch(() => {});
+    if (votes.length) await fetch(BASE + "/tagvotes", { method: "POST", headers: hd, body: JSON.stringify({ votes }) }).catch(() => {});
+    go = true;
   } catch (e) {}
+  finally { helpDone = false; }
+  if (go) helpAgain();
 }
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") helpAgain(); });
 function helpSwitch() {
   const line = $("#shareSwLine"); if (!line || $("#wwHelpLine")) return;
   const p = document.createElement("p"); p.className = "small"; p.id = "wwHelpLine";

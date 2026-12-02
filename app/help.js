@@ -7,7 +7,9 @@
    Skipped with data saver on, on a 2G connection, or on a battery under 20% that isn't charging.
    The gift map part is used only when the model, fitted on this device to ideas the AI already placed on the
    map, gets close enough on ideas it held back (same check as the beta). The server saves a score once 2
-   networks agree. */
+   networks agree.
+   Since Dec 2 (Leo: "just a rate of voting"), it keeps going while the page stays open and visible: one batch
+   of up to 12 every GAP_S seconds, until the server has nothing left for this network or the page is hidden. */
 (() => {
 "use strict";
 const A = window.__WWH;
@@ -17,7 +19,7 @@ if (!BASE) return;
 const ML = new URL("../beta/ml/", location.href).href;
 const KEY = "wishwell-help-tag", MODEL_OK = "wishwell-help-model", VEC_KEY = "wishwell-help-vec-v1",
   MAP_KEY = "wishwell-help-map-v1", NEXT_KEY = "wishwell-help-next";
-const TH = 0.3, WEAK_MS = 60, FIT_MAX = 240;
+const TH = 0.3, WEAK_MS = 60, FIT_MAX = 240, GAP_S = 20;
 const ls = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } },
   set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
 const helpOn = () => ls.get(KEY) !== "off";
@@ -114,10 +116,10 @@ function mapGuess(w, x) {
 }
 
 /* ---------- when to help ---------- */
-let done = false;
+let busy = false, timer = 0, fitC = null;
 async function ready() {
   const S = A.S;
-  if (!helpOn() || done || document.visibilityState !== "visible" || !S || !S.ageOk || S.u13) return false;
+  if (!helpOn() || busy || document.visibilityState !== "visible" || !S || !S.ageOk || S.u13) return false;
   if (Date.now() < +(ls.get(NEXT_KEY) || 0)) return false;
   const c = navigator.connection;
   if (c && (c.saveData || /2g/.test(c.effectiveType || ""))) return false;
@@ -161,18 +163,24 @@ function fitVectors() {
   });
 }
 
+const again = () => { clearTimeout(timer); timer = setTimeout(() => idle(help), GAP_S * 1000); };
 async function help() {
   if (!(await ready())) return;
-  done = true;
+  busy = true;
+  let go = false;
   try {
     const r = await post("/tagwork", { n: 12 });
-    if (!r.ok) return later(3600);
+    if (!r.ok) return later(r.status === 429 ? 60 : 3600);
     const d = await r.json(), items = (d.items || []).slice(0, 12);
     if (!items.length) return later(d.wait || 21600);
     if (!(await loadEmbedder())) return later(86400);
-    const m = await mapData();
-    let fit = false;
-    if (m && m.pool && m.pool.length) { W.pool = m.pool; W.f = m.f || {}; if (await fitVectors()) fit = mapFit(); }
+    if (fitC === null) {
+      const m = await mapData();
+      let fit = false;
+      if (m && m.pool && m.pool.length) { W.pool = m.pool; W.f = m.f || {}; if (await fitVectors()) fit = mapFit(); }
+      fitC = fit;
+    }
+    const fit = fitC;
     const intV = A.INTS.map(i => [i[0], vec(i[0] + ": " + i[1])]).filter(x => x[1]);
     const votes = [];
     for (const it of items) {
@@ -183,9 +191,11 @@ async function help() {
       if (f) f.ints = ints;
       votes.push(f ? { k: it.k, i: ints, f } : { k: it.k, i: ints });
     }
-    if (votes.length) post("/tagvotes", { votes }).catch(() => {});
-    later(1800);
-  } catch (e) {}
+    if (votes.length) await post("/tagvotes", { votes }).catch(() => {});
+    go = true;
+  } catch (e) { later(3600); }
+  finally { busy = false; }
+  if (go) again();
 }
 
 /* ---------- the switch on the Share tab ---------- */
@@ -196,9 +206,11 @@ function helpSwitch() {
   p.innerHTML = '<label><input type="checkbox" id="wwHelp"> Help improve Wishwell on this device</label> <span class="muted">Now and then, while this page is open and your device is idle, it sorts a few public gift ideas and places them on the gift map, and sends back only that. Nothing about you or your list.</span>';
   line.parentNode.insertBefore(p, line.nextSibling);
   const c = document.getElementById("wwHelp"); c.checked = helpOn();
-  c.addEventListener("change", () => { ls.set(KEY, c.checked ? "on" : "off"); if (c.checked) { done = false; ls.set(NEXT_KEY, "0"); idle(help); } });
+  c.addEventListener("change", () => { ls.set(KEY, c.checked ? "on" : "off"); if (c.checked) { ls.set(NEXT_KEY, "0"); idle(help); } });
 }
 helpSwitch();
 // Starts 5 seconds after the page opens (Leo, Dec 1).
 setTimeout(() => idle(help), 5000);
+// Picks up again when the page comes back into view.
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") again(); });
 })();
