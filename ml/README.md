@@ -161,3 +161,18 @@ WHERE r.arm!='' GROUP BY r.arm;
 
 To stop the test, remove the `mlOrder()` call in `getIdeas` (app and beta); the model weights are
 copied into the pages as `MLP`, so a retrain needs them copied again.
+
+## Fifth and sixth runs (Dec 2, 2026)
+
+1,435 rows, 85 people, 91 lists (275 kept, 120 starred, 22 Buy/share, 1,018 cut). The sixth run adds the
+sources k (proven keeper), p (saved pool idea) and w (wildcard), about 250 rows that had no source term.
+
+| run | rules AUC | phone AUC | logistic AUC | rules top-3 | phone top-3 | logistic top-3 |
+|---|---|---|---|---|---|---|
+| fifth | 0.655 | 0.632 | 0.707 | 0.495 | 0.454 | 0.505 |
+| sixth (new sources) | 0.655 | 0.645 | 0.715 | 0.495 | 0.460 | 0.502 |
+
+The phone model still loses to the rules at a round's top 3, so neither run went live; the pages keep the
+Nov 30 weights. The learning curve is flattening (logistic 0.575 at 25% to 0.598 at 100%), and most new
+rows are cuts. To ship a model trained with the new sources, the pages' `mlScore` needs src=keeper, pool
+and wild inputs in the same order as `PHONE`.

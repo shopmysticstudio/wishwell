@@ -32,7 +32,8 @@ from sklearn.preprocessing import StandardScaler
 HERE = os.path.dirname(os.path.abspath(__file__))
 CATS = ["Tech", "Gaming", "Making", "Art", "Music", "Sports", "Outdoors", "Science", "Books", "Food",
         "Style", "Room", "Experiences", "Beauty", "Other"]
-SRCS = {"a": "ai", "r": "crowd", "s": "starter"}
+# r = "More like" cards (logged "rec"), k = proven keeper, p = saved pool idea, w = wildcard (k, p, w added Dec 2, 2026).
+SRCS = {"a": "ai", "r": "crowd", "s": "starter", "k": "keeper", "p": "pool", "w": "wild"}
 AGES = ["teen", "young", "adult", "mid", "older"]
 STYLES = ["Practical", "Wow factor", "Cozy", "Surprise me"]
 BUDGETS = ["25", "75", "200", "9999", "any"]
