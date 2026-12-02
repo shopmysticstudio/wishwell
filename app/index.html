@@ -1042,7 +1042,7 @@ function logSend(body){if(!LOG_URL)return Promise.resolve(false);const u=LOG_URL
   return fetch(u,{method:"POST",body:b,keepalive:b.length<60000,headers:{"content-type":"text/plain"}}).then(r=>r.ok)
     .catch(()=>{try{return !!(navigator.sendBeacon&&navigator.sendBeacon(u,new Blob([b],{type:"text/plain"})))}catch(e){return false}})}catch(e){return Promise.resolve(false)}}
 const logCtx=()=>({fw:S.forWho,rel:S.forWho==="them"?S.rel||"":"",age:S.age,lean:S.lean,style:S.style,budget:S.budget,ints:S.ints,quiz:Object.keys(S.quiz).filter(id=>PAIRS.some(p=>p.id===id)).map(id=>id+"="+S.quiz[id]),det:!!String(S.notes||"").trim(),arm:S.armR||""});
-const logSrc=i=>i.like?"rec":i.keeper?"keeper":i.pool?"pool":i.src==="AI pick"?"ai":"starter";
+const logSrc=i=>i.like?"rec":i.keeper?"keeper":i.wild?"wild":i.pool?"pool":i.src==="AI pick"?"ai":"starter";
 /* Ideas whose title shares a word with a name or a capitalized word from Details are never logged. */
 const logNames=()=>{const w=new Set(),words=t=>String(t||"").split(/\s+/).forEach(x=>{x=x.toLowerCase().replace(/[^a-z]/g,"");if(x.length>1)w.add(x)});
   String(S.notes||"").replace(/\b[A-Z][a-z]{2,}\b/g,m=>{w.add(m.toLowerCase());return m});words(S.name);((S.g&&S.g.people)||[]).forEach(p=>words(p&&typeof p==="object"?p.name:p));return w};
@@ -1565,6 +1565,18 @@ async function poolIdeas(n,opt){
 /* Ideas many people kept, matched to the quiz: up to 2 lead each round (data review item 1: these were kept about
    30% of the time against 5% for AI ideas). */
 const keeperIdeas=()=>poolIdeas(2,{proven:true}).catch(()=>0);
+/* 1 wildcard for every 18 ideas (Leo, Dec 2, 2026): once 17 other ideas have gone by, one idea that other people
+   loved but nothing in the quiz or details points to. */
+async function wildIdea(){
+  if(!AI_ON)return 0;
+  const kept=S.kept.map(byId).filter(i=>i&&!i.mine).map(i=>i.title),cut=S.items.filter(i=>i.status==="cut").map(i=>i.title);
+  const ac=window.AbortController?new AbortController():null,tm=setTimeout(()=>ac&&ac.abort(),5000);
+  let d;try{const r=await fetch(String(CFG.aiUrl).trim().replace(/\/+$/,"")+"/rank",{method:"POST",headers:aiHeaders(false),signal:ac?ac.signal:undefined,
+    body:JSON.stringify({n:1,wild:true,forWho:S.forWho,rel:S.forWho==="them"?S.rel||"":"",age:S.age||"",lean:S.lean||"",ints:S.ints,quiz:PAIRS.flatMap(p=>picks(p).map(o=>o[2])),budget:S.budget,kept,top:kept.slice(0,3),cut,seen:[...S.items.map(i=>i.title),...S.have].slice(-120),...topicsNow()})});
+    if(!r.ok)return 0;d=await r.json()}catch(e){return 0}finally{clearTimeout(tm)}
+  const o=d&&Array.isArray(d.ideas)?d.ideas[0]:null;if(!o||!o.title||!o.wild)return 0;
+  const t=String(o.title).toLowerCase();if(S.items.some(i=>i.title.toLowerCase()===t)||S.have.some(h=>String(h).toLowerCase()===t))return 0;
+  const it=addItem({title:o.title,cat:o.category,lo:o.lo,hi:o.hi,why:"Something new to try, loved by other people",src:"Starter idea"});it.wild=1;it.pool=1;return 1}
 async function getIdeas(){
   if(busy)return;busy=true;S.round=(S.round||0)+1;const mb=$("#moreBtn");mb.disabled=true;
   const msg=$("#msg");msg.innerHTML="";let got=0;
@@ -1601,6 +1613,8 @@ async function getIdeas(){
   if(note)msg.innerHTML=`<p class="note">${note}</p>`;
   /* when saved, matched ideas filled the round, these aren't starter ideas */
   if(fill>=4){const e=msg.querySelector(".note");if(e)e.innerHTML=e.innerHTML.replace("Showing starter ideas instead","Showing matched ideas instead").replace(/These are starter ideas/g,"These are matched ideas").replace(/so these are starter ideas/g,"so these are matched ideas")}
+  /* 1 wildcard for every 18 ideas: after 17 others, the next round gets one */
+  if(got){S.sinceWild=(S.sinceWild||0)+got;if(S.sinceWild>=17&&!isKid(S.age)){try{if(await wildIdea()){S.sinceWild-=17;got++}}catch(e){}}}
   S.armR=S.arm||"";if(S.armR==="m")mlOrder();
   logRound();if(got){fv("round1");if(S.round>=2)fv("round2")}setAi();busy=false;mb.disabled=false;mb.textContent="More ideas";save();render();
 }

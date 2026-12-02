@@ -34,7 +34,8 @@ const W = { emb: null, embState: "", slow: false, pool: null, f: {}, seeds: {}, 
   found: { dups: [], gaps: new Set(), m: [] }, pre: null };
 const POS = () => A.S.forWho === "me" ? "your" : "their";
 const catCap = n => Math.max(2, Math.ceil(n / 4));
-const wildCount = n => n >= 6 ? Math.floor(n / 6) : 0;
+// 1 wildcard for every 18 ideas (Leo, Dec 2, 2026; was 6): rounds of 8 get none here; the page adds one from /rank once 17 ideas have gone by.
+const wildCount = n => n >= 18 ? Math.floor(n / 18) : 0;
 const idle = f => (window.requestIdleCallback ? requestIdleCallback(f, { timeout: 2500 }) : setTimeout(f, 200));
 const keyOf = t => String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().slice(0, 80);
 
