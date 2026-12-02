@@ -1355,9 +1355,9 @@ function recScore(title,cat){if(!RECS)return 0;let z=0;recFeatures(title,cat).fo
 function likeScore(it,b){const kw=new Set(choiceWords(it)),iw=ideaWords(b);let n=0;kw.forEach(w=>{if(iw.has(w))n++});return n}
 function moreLike(it){
   if(S.view!=="ideas"||S.items.filter(i=>i.like&&(i.round||0)===(it.round||0)).length>=6)return;
-  const seen=new Set([...S.items.map(i=>i.title.toLowerCase()),...S.have]);const mb=maxB();const cutP=cutPenalty();const itx=(it.title+" "+(it.search||"")).toLowerCase();const itw=titleWords(it.title);
+  const seen=new Set([...S.items.map(i=>i.title.toLowerCase()),...S.have]),heads=listHeads();const mb=maxB();const cutP=cutPenalty();const itx=(it.title+" "+(it.search||"")).toLowerCase();const itw=titleWords(it.title);
   let best=null,bv=0;
-  BANK.forEach(b=>{if(seen.has(b[0].toLowerCase())||b[3]>mb||(S.budget==="9999"&&b[3]<150)||lsets().retire.has(ikey(b[0])))return;
+  BANK.forEach(b=>{if(seen.has(b[0].toLowerCase())||heads.has(headOf(b[0]))||b[3]>mb||(S.budget==="9999"&&b[3]<150)||lsets().retire.has(ikey(b[0])))return;
     const n=likeScore(it,b);if(n<2)return;const tx=ideaText(b);const bt=[...titleWords(b[0])];if(bt.length&&bt.every(w=>itw.has(w)))return;
     if(GEN_RE.test(tx)&&!GEN_RE.test(itx)&&!((S.lean==="fem"&&FEM_RE.test(tx))||(S.lean==="masc"&&MASC_RE.test(tx))))return;
     const v=2*n+ageFit(b)-cutP(b)+crowdNudge(b)/2+recScore(b[0],b[1])/2+Math.random();if(v>bv){bv=v;best=b}});
@@ -1387,6 +1387,19 @@ const KIND_GROUPS=[["light",/\b(lamps?|lights?|nightlights?|lanterns?)\b/],["bla
  ["mug",/\b(mugs?|tumblers?)\b/],["socks",/\bsocks\b/],["candle",/\bcandles?\b/],["pillow",/\bpillows?\b/],["phone",/\bphone (case|stand|wallet|grip)\b/]];
 const kindGroup=t=>{t=String(t).toLowerCase();for(const [g,re] of KIND_GROUPS)if(re.test(t))return g;return""};
 const roundKinds=()=>new Set(S.items.filter(i=>(i.round||0)===(S.round||0)&&!i.mine).map(i=>kindGroup(i.title)).filter(Boolean));
+/* Near-duplicates (Dec 2, Leo: "some of these ideas are very duplicated"): two ideas are the same thing when their
+   main noun matches (a moon lamp and a desk lamp, a charger and a power bank, LED light strip and strips), leaving
+   out "kit", "set" and the like, and a few broad nouns (book, game, class). A list never shows a second idea like
+   one it already has, whether it was kept, cut or is still open, or one they already have. */
+const HEAD_SYN={charger:"powerbank",throw:"blanket",earbud:"headphone",earphone:"headphone",headset:"headphone"};
+const HEAD_TAIL=new Set("kit set pack bundle collection alternative edition style version".split(" "));
+const HEAD_BROAD=new Set("book game card gift class lesson ticket subscription pass tour experience membership toy accessory accessories supplies supply case box starter sampler making maker tool tray tag board cube".split(" "));
+function headOf(t){
+  const w=String(t||"").toLowerCase().replace(/\b(for|with|from|about)\b.*$/,"").replace(/power banks?/g,"powerbank").split(/[^a-z0-9]+/).filter(Boolean);
+  while(w.length>1&&HEAD_TAIL.has(w[w.length-1].replace(/s$/,"")))w.pop();
+  let h=w[w.length-1]||"";if(h.length>3&&/[^s]s$/.test(h))h=h.slice(0,-1);h=HEAD_SYN[h]||h;
+  return HEAD_BROAD.has(h)?"":h}
+const listHeads=()=>new Set([...S.items.map(i=>headOf(i.title)),...S.have.map(headOf)].filter(Boolean));
 /* Lists for a dad or brother, or with a masculine lean: Outdoors and Music were cut most there, so they move down
    unless the quiz or interests picked them, and the dad, husband and brother starters move up. */
 const menList=()=>S.forWho==="them"&&(S.rel==="dad"||S.rel==="brother")||S.lean==="masc";
@@ -1431,9 +1444,9 @@ function bankIdeas(n){
      else if((b[1]==="Science"||NICHE_RE.test(tx))&&!note&&!keptNiche&&!S.ints.some(i=>i==="Tech"||i==="Making"||i==="Space and science"))s-=50}if(S.style==="Wow factor"&&b[3]>=200)s+=1;
     return{b,s:s+Math.random()*(S.style==="Surprise me"?4:1.5)}}).sort((a,b)=>b.s-a.s);
   // a little variety: each extra pick from the same category costs a bit
-  const picks=[],cats={};const left=scored.slice(),kinds=roundKinds();
+  const picks=[],cats={};const left=scored.slice(),kinds=roundKinds(),heads=listHeads();
   while(picks.length<n&&left.length){let bi=0,bv=-1e9;left.forEach((x,i)=>{const v=x.s-2*(cats[x.b[1]]||0);if(v>bv){bv=v;bi=i}});const x=left.splice(bi,1)[0];
-    const g=kindGroup(x.b[0]);if(g&&kinds.has(g))continue;if(g)kinds.add(g);cats[x.b[1]]=(cats[x.b[1]]||0)+1;picks.push(x.b)}
+    const g=kindGroup(x.b[0]),hd=headOf(x.b[0]);if(g&&kinds.has(g)||hd&&heads.has(hd))continue;if(g)kinds.add(g);if(hd)heads.add(hd);cats[x.b[1]]=(cats[x.b[1]]||0)+1;picks.push(x.b)}
   picks.forEach(b=>addItem({title:b[0],cat:b[1],lo:b[2],hi:b[3],why:b[5],src:"Starter idea"}));
   bankIdeas.noteMiss=!!S.notes.trim()&&!noteHit;
   return picks.length;
@@ -1480,9 +1493,9 @@ function mlScore(it){const iw=mlWords(it.title+" "+it.cat),src=logSrc(it),lo=+it
 function mlOrder(){const r=S.round||0;const its=S.items.filter(i=>(i.round||0)===r&&!i.keeper&&!i.mine&&i.status!=="cut"&&i.status!=="have");if(its.length<2)return;
   const base=Math.min(...its.map(i=>i.no));its.map(i=>({i,s:mlScore(i)})).sort((a,b)=>b.s-a.s).forEach((x,k)=>x.i.ord=base+k)}
 /* Adds up to n ranked AI ideas, one per broad kind; returns how many and the ones left. */
-function addAi(list,n){const kinds=roundKinds(),have=new Set(S.items.map(i=>i.title.toLowerCase()));let c=0;const rest=[];
-  for(const o of list){const t=String(o.title).toLowerCase(),g=kindGroup(o.title);if(have.has(t))continue;
-    if(c>=n||(g&&kinds.has(g))){rest.push(o);continue}have.add(t);if(g)kinds.add(g);
+function addAi(list,n){const kinds=roundKinds(),have=new Set(S.items.map(i=>i.title.toLowerCase())),heads=listHeads();let c=0;const rest=[];
+  for(const o of list){const t=String(o.title).toLowerCase(),g=kindGroup(o.title),hd=headOf(o.title);if(have.has(t)||hd&&heads.has(hd))continue;
+    if(c>=n||(g&&kinds.has(g))){rest.push(o);continue}have.add(t);if(g)kinds.add(g);if(hd)heads.add(hd);
     const it=addItem({title:o.title,cat:o.category,lo:o.lo,hi:o.hi,why:o.why,search:o.search,src:"AI pick"});if(o.wild===true)it.wild=1;c++}
   return{c,rest}}
 /* The next round from last round's AI batch, ranked again with what they kept and cut since. No AI call. */
@@ -1586,8 +1599,8 @@ async function poolIdeas(n,opt){
     body:JSON.stringify({n,proven:!!(opt&&opt.proven),forWho:S.forWho,rel:S.forWho==="them"?S.rel||"":"",age:S.age||"",lean:S.lean||"",ints:S.ints,quiz:PAIRS.flatMap(p=>picks(p).map(o=>o[2])),budget:S.budget,kept,top:kept.slice(0,3),cut,seen:[...S.items.map(i=>i.title),...S.have].slice(-120),...topicsNow()})});
     if(!r.ok)return 0;d=await r.json()}catch(e){return 0}finally{clearTimeout(tm)}
   learnFrom(d);
-  const have=new Set([...S.items.map(i=>i.title.toLowerCase()),...S.have.map(h=>String(h).toLowerCase())]);let c=0;
-  (d&&Array.isArray(d.ideas)?d.ideas:[]).forEach(o=>{if(c>=n||!o||!o.title||have.has(String(o.title).toLowerCase()))return;have.add(String(o.title).toLowerCase());
+  const have=new Set([...S.items.map(i=>i.title.toLowerCase()),...S.have.map(h=>String(h).toLowerCase())]),heads=listHeads();let c=0;
+  (d&&Array.isArray(d.ideas)?d.ideas:[]).forEach(o=>{const hd=o&&headOf(o.title);if(c>=n||!o||!o.title||have.has(String(o.title).toLowerCase())||hd&&heads.has(hd))return;have.add(String(o.title).toLowerCase());if(hd)heads.add(hd);
     const it=addItem({title:o.title,cat:o.category,lo:o.lo,hi:o.hi,why:o.proven?"Lots of people with picks like yours kept this":o.seed?"Fits your picks":"Fits your picks, and people like you kept it",src:"Starter idea"});
     if(opt&&opt.proven){it.keeper=1;it.ord=it.no-1000}else if(!o.seed)it.pool=1;c++});
   return c;
@@ -1605,7 +1618,7 @@ async function wildIdea(){
     body:JSON.stringify({n:1,wild:true,forWho:S.forWho,rel:S.forWho==="them"?S.rel||"":"",age:S.age||"",lean:S.lean||"",ints:S.ints,quiz:PAIRS.flatMap(p=>picks(p).map(o=>o[2])),budget:S.budget,kept,top:kept.slice(0,3),cut,seen:[...S.items.map(i=>i.title),...S.have].slice(-120),...topicsNow()})});
     if(!r.ok)return 0;d=await r.json()}catch(e){return 0}finally{clearTimeout(tm)}
   const o=d&&Array.isArray(d.ideas)?d.ideas[0]:null;if(!o||!o.title||!o.wild)return 0;
-  const t=String(o.title).toLowerCase();if(S.items.some(i=>i.title.toLowerCase()===t)||S.have.some(h=>String(h).toLowerCase()===t))return 0;
+  const t=String(o.title).toLowerCase();if(S.items.some(i=>i.title.toLowerCase()===t)||S.have.some(h=>String(h).toLowerCase()===t)||listHeads().has(headOf(o.title)))return 0;
   const it=addItem({title:o.title,cat:o.category,lo:o.lo,hi:o.hi,why:"Something new to try, loved by other people",src:"Starter idea"});it.wild=1;it.pool=1;return 1}
 async function getIdeas(){
   if(busy)return;busy=true;S.round=(S.round||0)+1;const mb=$("#moreBtn");mb.disabled=true;
