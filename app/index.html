@@ -295,6 +295,7 @@ footer{max-width:1100px;margin:0 auto;padding:10px max(5vw,16px) 30px;font-size:
 @media(prefers-reduced-motion:reduce){.btn,.buy,.chip,.tile{transition:none}}
 .shortbox{border:2px solid currentColor;border-radius:14px;padding:12px 14px;margin:0 0 14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
 .shortbox p{margin:0;flex:1 1 220px}
+.shortbox[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -1234,7 +1235,7 @@ function finishQuiz(){
   logFlush();S.lid=newLid();S.arm=crypto.getRandomValues(new Uint8Array(1))[0]<128?"m":"r";fv("list",S.lid);
   S.items=S.items.filter(i=>i.status==="kept"||i.status==="have"||i.mine);
   $("#qbar").style.width="100%";const tags=tasteTags();
-  show("ideas");if(tags.length)toast("Taste: "+tags.slice(0,3).join(", "));getIdeas();
+  show("ideas");if(tags.length)toast("Taste: "+tags.slice(0,3).join(", "));getIdeas(true);
 }
 
 /* idea sources: each starter idea is scored against every taste signal (interests,
@@ -1596,10 +1597,10 @@ async function wildIdea(){
   const o=d&&Array.isArray(d.ideas)?d.ideas[0]:null;if(!o||!o.title||!o.wild)return 0;
   const t=String(o.title).toLowerCase();if(S.items.some(i=>i.title.toLowerCase()===t)||S.have.some(h=>String(h).toLowerCase()===t)||listHeads().has(headOf(o.title)))return 0;
   const it=addItem({title:o.title,cat:o.category,lo:o.lo,hi:o.hi,why:"Something new to try, loved by other people",src:"Starter idea"});it.wild=1;it.pool=1;return 1}
-/* Fast first round (Leo, Dec 4, 2026): round 1 shows proven keepers and starter ideas right away, and the AI ideas
+/* Fast first round (Leo, Dec 4, 2026): the round right after the quiz (a new list's round 1, or after Retake quiz) shows proven keepers and starter ideas right away, and the AI ideas
    join below them when they arrive, instead of a blank wait of about 12 seconds. false = the old wait. */
 const FAST_R1=true;
-async function getIdeas(){
+async function getIdeas(fromQuiz){
   if(busy)return;busy=true;S.round=(S.round||0)+1;const mb=$("#moreBtn");mb.disabled=true;
   const msg=$("#msg");msg.innerHTML="";let got=0;
   const passBtn=`<button class="btn" type="button" id="capPlans" style="min-height:40px;padding:4px 10px">Get the Holiday Pass</button>`;
@@ -1608,7 +1609,7 @@ async function getIdeas(){
   const kp=keeperIdeas();
   // Last round's AI batch serves this round when enough of it is left, with no new AI call.
   let spare=0;if(sample&&!trialOver){spare=spareIdeas(6);got=spare;if(spare)S.m.aiSpare=(S.m.aiSpare||0)+1}
-  const fast=FAST_R1&&S.round===1&&!!sample&&!trialOver&&!spare&&!isKid(S.age),inR=()=>S.items.filter(i=>(i.round||0)===S.round).length;let shownSet=null;
+  const fast=FAST_R1&&fromQuiz===true&&!!sample&&!trialOver&&!spare&&!isKid(S.age),inR=()=>S.items.filter(i=>(i.round||0)===S.round).length;let shownSet=null;
   if(fast){await Promise.race([kp.catch(()=>0),new Promise(r=>setTimeout(r,1500))]);bankIdeas(Math.max(0,4-inR()));
     if(S.arm==="m")mlOrder();shownSet=new Set(S.items.filter(i=>(i.round||0)===S.round));
     mb.textContent="Thinking...";msg.innerHTML=`<p class="note">Adding AI ideas that fit. They show up below in a few seconds.</p>`;
