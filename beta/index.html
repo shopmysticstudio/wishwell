@@ -1064,6 +1064,13 @@ function logOptIn(){setLogOk("yes");LOG_URL=LOG_BASE;try{window.wishwellCountSta
 function logOptOut(){setLogOk("no");LOG_URL="";try{window.wishwellCountStop&&window.wishwellCountStop()}catch(e){}shareSwSync()}
 function shareSwSync(){const c=$("#shareSw");if(c)c.checked=!!LOG_URL}
 const LOG_SURF=/\/beta\//.test(location.pathname)?"beta":"web";
+/* Holiday Pass taps for the visit funnel (pass_tap), like /app: the same random visit id ("wishwell-fv"),
+   once per browser, only after the 13+ check and only when sharing is on. Nothing else from the beta funnel. */
+function passStep(){if(!LOG_URL||!S.ageOk||S.u13)return;let F={};try{F=JSON.parse(localStorage.getItem("wishwell-fv")||"{}")||{}}catch(e){}
+  if(!/^[0-9a-f]{32}$/.test(F.v||""))F={v:newLid(),s:{},t:0};F.s=F.s&&typeof F.s==="object"?F.s:{};if(F.s.pass)return;F.s.pass=1;try{localStorage.setItem("wishwell-fv",JSON.stringify(F))}catch(e){}
+  let o={};try{o=JSON.parse(localStorage.getItem("wishwell-src")||"{}")||{}}catch(e){}let ph=false;try{ph=matchMedia("(pointer: coarse)").matches&&Math.min(screen.width,screen.height)<600}catch(e){}
+  const u=LOG_URL.replace(/\/r$/,"/f"),b=JSON.stringify({v:F.v,e:"pass",sec:Math.round(+F.t||0),r:o.r||"",us:o.us||"",um:o.um||"",uc:o.uc||"",d:ph?"phone":"desktop",w:LOG_SURF});
+  try{fetch(u,{method:"POST",body:b,keepalive:true,headers:{"content-type":"text/plain"}}).catch(()=>{try{navigator.sendBeacon&&navigator.sendBeacon(u,new Blob([b],{type:"text/plain"}))}catch(e){}})}catch(e){}}
 const newLid=()=>{const a=new Uint8Array(16);crypto.getRandomValues(a);return [...a].map(x=>x.toString(16).padStart(2,"0")).join("")};
 /* a plain fetch first, like the AI calls (some blockers drop beacons), and a beacon only if fetch fails */
 /* Resolves true once Wishwell's server took it (a plain text POST needs no preflight, and the reply is readable). */
@@ -1846,7 +1853,7 @@ $("#openPlans").addEventListener("click",()=>openPlans());
 $("#closePlans").addEventListener("click",closePlans);
 $("#plans").addEventListener("click",e=>{if(e.target.id==="plans")closePlans()});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"){if(!$("#plans").hidden)closePlans();$("#copyM").hidden=true}});
-$("#plans").addEventListener("click",e=>{const b=e.target.closest("[data-pay]");if(!b)return;S.m.pay[b.dataset.pay]=1;save();if(b.tagName==="A")return;b.textContent="Noted, thanks";$("#payNote").textContent=PAY?"Thanks! The Exchange Pass is coming soon. Your tap is in your test report.":"Thanks! The passes are coming soon. Your tap is in your test report.";});
+$("#plans").addEventListener("click",e=>{const b=e.target.closest("[data-pay]");if(!b)return;passStep();S.m.pay[b.dataset.pay]=1;save();if(b.tagName==="A")return;b.textContent="Noted, thanks";$("#payNote").textContent=PAY?"Thanks! The Exchange Pass is coming soon. Your tap is in your test report.":"Thanks! The passes are coming soon. Your tap is in your test report.";});
 
 /* Holiday Pass checkout and license key. The key box asks for the key and the email it was bought with. */
 const normEmail=e=>String(e||"").trim().toLowerCase();
@@ -1896,7 +1903,7 @@ if(!AI_ON){$("#perkAi").remove();$("#perkFreeAi").remove()}else $("#perkFreeAi")
 if(PAY){
   $("#plansT").textContent="Plans";
   const hb=document.querySelector('button[data-pay="holiday"]');
-  const a=document.createElement("a");a.className="btn primary";a.dataset.pay="holiday";a.href=String(CFG.gumroadUrl).trim();a.target="_blank";a.rel="noopener";a.textContent="Get the Holiday Pass $4.99";
+  const a=document.createElement("a");a.className="btn primary";a.dataset.pay="holiday";a.dataset.count="buy_key";a.href=String(CFG.gumroadUrl).trim();a.target="_blank";a.rel="noopener";a.textContent="Get the Holiday Pass $4.99";
   hb.replaceWith(a);
   $("#payNote").textContent="Checkout is on Gumroad. After you pay, paste the license key from your receipt above.";
   const f=$("#foot");f.textContent=f.textContent.replace("No accounts and no payments.","No accounts. The Holiday Pass is paid through Gumroad.");

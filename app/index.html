@@ -1870,7 +1870,7 @@ if(!AI_ON){$("#perkAi").remove();$("#perkFreeAi").remove()}else $("#perkFreeAi")
 if(PAY){
   $("#plansT").textContent="Plans";
   const hb=document.querySelector('button[data-pay="holiday"]');
-  const a=document.createElement("a");a.className="btn primary";a.dataset.pay="holiday";a.href=String(CFG.gumroadUrl).trim();a.target="_blank";a.rel="noopener";a.textContent="Get the Holiday Pass $4.99";
+  const a=document.createElement("a");a.className="btn primary";a.dataset.pay="holiday";a.dataset.count="buy_key";a.href=String(CFG.gumroadUrl).trim();a.target="_blank";a.rel="noopener";a.textContent="Get the Holiday Pass $4.99";
   hb.replaceWith(a);
   $("#payNote").textContent="Checkout is on Gumroad. After you pay, paste the license key from your receipt above.";
   const f=$("#foot");f.textContent=f.textContent.replace("No accounts and no payments.","No accounts. The Holiday Pass is paid through Gumroad.");
