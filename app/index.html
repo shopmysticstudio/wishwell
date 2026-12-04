@@ -1466,7 +1466,7 @@ function mlScore(it){const iw=mlWords(it.title+" "+it.cat),src=logSrc(it),lo=+it
     S.ints.includes(CAT2INT[it.cat])?1:0,S.ints.filter(n=>ML_INT.has(n)&&mlHas(iw,ML_INT.get(n))).length,Math.max(-10,mlRule(it,iw))];
   return x.reduce((z,v,i)=>z+v*MLP.w[i],MLP.b)}
 /* "m" lists: this round's ideas, after the proven keepers, highest model score first */
-function mlOrder(){const r=S.round||0;const its=S.items.filter(i=>(i.round||0)===r&&!i.keeper&&!i.mine&&i.status!=="cut"&&i.status!=="have");if(its.length<2)return;
+function mlOrder(only){const r=S.round||0;const its=S.items.filter(i=>(i.round||0)===r&&!i.keeper&&!i.mine&&i.status!=="cut"&&i.status!=="have"&&(!only||only.has(i)));if(its.length<2)return;
   const base=Math.min(...its.map(i=>i.no));its.map(i=>({i,s:mlScore(i)})).sort((a,b)=>b.s-a.s).forEach((x,k)=>x.i.ord=base+k)}
 /* Adds up to n ranked AI ideas, one per broad kind; returns how many and the ones left. */
 function addAi(list,n){const kinds=roundKinds(),have=new Set(S.items.map(i=>i.title.toLowerCase())),heads=listHeads();let c=0;const rest=[];
@@ -1596,6 +1596,9 @@ async function wildIdea(){
   const o=d&&Array.isArray(d.ideas)?d.ideas[0]:null;if(!o||!o.title||!o.wild)return 0;
   const t=String(o.title).toLowerCase();if(S.items.some(i=>i.title.toLowerCase()===t)||S.have.some(h=>String(h).toLowerCase()===t)||listHeads().has(headOf(o.title)))return 0;
   const it=addItem({title:o.title,cat:o.category,lo:o.lo,hi:o.hi,why:"Something new to try, loved by other people",src:"Starter idea"});it.wild=1;it.pool=1;return 1}
+/* Fast first round (Leo, Dec 4, 2026): round 1 shows proven keepers and starter ideas right away, and the AI ideas
+   join below them when they arrive, instead of a blank wait of about 12 seconds. false = the old wait. */
+const FAST_R1=true;
 async function getIdeas(){
   if(busy)return;busy=true;S.round=(S.round||0)+1;const mb=$("#moreBtn");mb.disabled=true;
   const msg=$("#msg");msg.innerHTML="";let got=0;
@@ -1605,10 +1608,15 @@ async function getIdeas(){
   const kp=keeperIdeas();
   // Last round's AI batch serves this round when enough of it is left, with no new AI call.
   let spare=0;if(sample&&!trialOver){spare=spareIdeas(6);got=spare;if(spare)S.m.aiSpare=(S.m.aiSpare||0)+1}
+  const fast=FAST_R1&&S.round===1&&!!sample&&!trialOver&&!spare&&!isKid(S.age),inR=()=>S.items.filter(i=>(i.round||0)===S.round).length;let shownSet=null;
+  if(fast){await Promise.race([kp.catch(()=>0),new Promise(r=>setTimeout(r,1500))]);bankIdeas(Math.max(0,4-inR()));
+    if(S.arm==="m")mlOrder();shownSet=new Set(S.items.filter(i=>(i.round||0)===S.round));
+    mb.textContent="Thinking...";msg.innerHTML=`<p class="note">Adding AI ideas that fit. They show up below in a few seconds.</p>`;
+    if(shownSet.size){fv("round1");render()}}
   if(sample&&!trialOver&&!spare){
-    mb.textContent="Thinking...";msg.innerHTML=`<p class="note">Asking AI for ideas that fit. This takes a few seconds.</p>`;
-    const tm=thinkOpen();
-    try{const ka=keptAiNew();got=await aiIdeas(6);S.aiRounds++;S.m.ai++;S.keptSent=[...(S.keptSent||[]),...ka].slice(-300)}
+    if(!fast){mb.textContent="Thinking...";msg.innerHTML=`<p class="note">Asking AI for ideas that fit. This takes a few seconds.</p>`}
+    const tm=fast?null:thinkOpen();
+    try{const ka=keptAiNew();got=await aiIdeas(fast?Math.max(4,8-shownSet.size):6);if(fast&&got)toast(`${got} AI idea${got>1?"s":""} added below`);S.aiRounds++;S.m.ai++;S.keptSent=[...(S.keptSent||[]),...ka].slice(-300)}
     catch(e){const c=e&&e.code;
       if(c==="trial_used"){trialSpent(e.limit,e.reset);note=`${usedMsg()} These are starter ideas for now. ${passBtn}`;
         setTimeout(()=>openPlans(PAY?`${usedMsg()} The Holiday Pass gives you 25 AI rounds a day, plus gift exchanges of any size.`:`${usedMsg()} The Holiday Pass, coming soon, will give you 25 AI rounds a day.`,"holiday"),600)}
@@ -1621,7 +1629,7 @@ async function getIdeas(){
       if(c==="not_granted")sample=null}
     await thinkShow(tm,got?S.items.filter(i=>i.round===S.round&&i.src==="AI pick"):[]);
   }
-  got+=await kp;
+  if(fast){await kp.catch(()=>0);got=inR()}else got+=await kp;
   /* Every round has 8 (data review item 10: the small AI model often returns fewer). Starter ideas come before
      saved pool ideas (rule change: the pool's own picks were kept least); young kids get saved ideas only. */
   let fill=0;if(got<8&&!isKid(S.age))got+=bankIdeas(Math.min(8-got,4));
@@ -1634,7 +1642,7 @@ async function getIdeas(){
   if(fill>=4){const e=msg.querySelector(".note");if(e)e.innerHTML=e.innerHTML.replace("Showing starter ideas instead","Showing matched ideas instead").replace(/These are starter ideas/g,"These are matched ideas").replace(/so these are starter ideas/g,"so these are matched ideas")}
   /* 1 wildcard for every 18 ideas: after 17 others, the next round gets one */
   if(got){S.sinceWild=(S.sinceWild||0)+got;if(S.sinceWild>=17&&!isKid(S.age)){try{if(await wildIdea()){S.sinceWild-=17;got++}}catch(e){}}}
-  S.armR=S.arm||"";if(S.armR==="m")mlOrder();
+  S.armR=S.arm||"";if(S.armR==="m")mlOrder(shownSet?new Set(S.items.filter(i=>(i.round||0)===S.round&&!shownSet.has(i))):null);
   logRound();if(got){fv("round1");if(S.round>=2)fv("round2")}setAi();busy=false;mb.disabled=false;mb.textContent="More ideas";save();render();
 }
 $("#moreBtn").addEventListener("click",getIdeas);
