@@ -1028,6 +1028,8 @@ function fvSrc(){let o=null;try{o=JSON.parse(localStorage.getItem("wishwell-src"
 let fvAt=Date.now(),fvOn=document.visibilityState!=="hidden",fvSentT=-1;
 const fvTick=()=>{const n=Date.now();if(fvOn)FV.t+=Math.min(900,Math.max(0,(n-fvAt)/1000));fvAt=n};
 const fvPhone=()=>{try{return matchMedia("(pointer: coarse)").matches&&Math.min(screen.width,screen.height)<600}catch(e){return false}};
+/* Named counts for count.js (hourly totals, no ids; same sharing choice). Queued until count.js has loaded. */
+const cnt=ev=>{try{if(window.wwCount)window.wwCount(ev);else if(LOGOK!=="no")(window.wwCountQ=window.wwCountQ||[]).push(ev)}catch(e){}};
 function fv(step,lid){
   if(!FV_URL||!LOG_URL||!S.ageOk||S.u13)return;
   if(step!=="landed"&&step!=="list"&&step!=="time"){if(FV.s[step])return;FV.s[step]=1}
@@ -1228,7 +1230,7 @@ $("#qBack").addEventListener("click",()=>{if(qi>0){qi--;if(STEPS[qi]==="rel"&&sk
 function finishQuiz(){
   seedInts();S.aiSpare=[];
   S.m.quizDone=(S.m.quizDone||0)+1;
-  logFlush();S.lid=newLid();S.arm=crypto.getRandomValues(new Uint8Array(1))[0]<128?"m":"r";fv("list",S.lid);
+  logFlush();S.lid=newLid();S.listRounds=0;S.arm=crypto.getRandomValues(new Uint8Array(1))[0]<128?"m":"r";fv("list",S.lid);
   S.items=S.items.filter(i=>i.status==="kept"||i.status==="have"||i.mine);
   $("#qbar").style.width="100%";const tags=tasteTags();
   show("ideas");if(tags.length)toast("Taste: "+tags.slice(0,3).join(", "));getIdeas(true);
@@ -1640,7 +1642,7 @@ async function getIdeas(fromQuiz){
   /* 1 wildcard for every 18 ideas: after 17 others, the next round gets one */
   if(got){S.sinceWild=(S.sinceWild||0)+got;if(S.sinceWild>=17&&!isKid(S.age)){try{if(await wildIdea()){S.sinceWild-=17;got++}}catch(e){}}}
   S.armR=S.arm||"";if(S.armR==="m")mlOrder(shownSet?new Set(S.items.filter(i=>(i.round||0)===S.round&&!shownSet.has(i))):null);
-  logRound();if(got){fv("round1");if(S.round>=2)fv("round2")}setAi();busy=false;mb.disabled=false;mb.textContent="More ideas";save();render();
+  logRound();if(got){S.listRounds=(S.listRounds||0)+1;fv("round1");if(S.listRounds>=2)fv("round2")}setAi();busy=false;mb.disabled=false;mb.textContent="More ideas";save();render();
 }
 $("#moreBtn").addEventListener("click",getIdeas);
 
@@ -1772,7 +1774,7 @@ function renderFamily(){
 }
 $("#famSheet").addEventListener("click",e=>{
   const b=e.target.closest("button[data-c]");if(!b||!FAM)return;const key=famKey(FAM.data);const i=+b.dataset.c;
-  const got=S.claims[key]||[];S.claims[key]=got.includes(i)?got.filter(x=>x!==i):[...got,i];if(!got.includes(i))S.m.claims++;save();renderFamily();
+  const got=S.claims[key]||[];S.claims[key]=got.includes(i)?got.filter(x=>x!==i):[...got,i];if(!got.includes(i)){S.m.claims++;if(!FAM.preview)cnt("fam_mark")}save();renderFamily();
 });
 $("#makeOwn").addEventListener("click",()=>{S.m.makeOwn++;FAM=null;try{history.replaceState(null,"",location.pathname+location.search)}catch(e){location.hash=""}save();show(S.ageOk?"start":"age")});
 $("#famBack").addEventListener("click",()=>{FAM=null;show("share")});
@@ -1803,7 +1805,7 @@ $("#gDraw").addEventListener("click",()=>{
   if(p.length>4&&PAY&&!hasPass()){openPlans(`Groups of 5 or more need the Holiday Pass. Get it, or enter your license key below, then draw names for ${p.length} people.`,"holiday");return}
   if(p.length>4&&!PAY&&!S.g.unlocked){S.g.unlocked=true;save();openPlans(`Groups of 5 or more will use the $2.99 Exchange Pass, coming soon. For now it's free, so close this to draw names for ${p.length} people.`,"exchange");return}
   const sh=p.slice();for(let i=sh.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[sh[i],sh[j]]=[sh[j],sh[i]]}
-  S.g.pairs=sh.map((a,i)=>[a,sh[(i+1)%sh.length]]);S.m.draws++;S.m.biggest=Math.max(S.m.biggest,p.length);save();renderGroup();toast("Names drawn");
+  S.g.pairs=sh.map((a,i)=>[a,sh[(i+1)%sh.length]]);S.m.draws++;cnt("draw_names");S.m.biggest=Math.max(S.m.biggest,p.length);save();renderGroup();toast("Names drawn");
 });
 $("#gResult").addEventListener("click",e=>{
   const rv=e.target.closest("button[data-rv]"),cp=e.target.closest("button[data-cp]");
@@ -1818,7 +1820,7 @@ function openPlans(why,tier){
   $("#plansWhy").textContent=why||(PAY?(hasPass()?"Your Holiday Pass is on for this device.":"Pick a pass. Checkout is handled by Gumroad."):"The passes are coming soon. Nothing here charges you. Tap Coming soon on any pass you'd want.");
   renderPass();
   document.querySelectorAll(".tier").forEach(t=>t.classList.toggle("hl",!!tier&&t.dataset.t===tier));
-  $("#plans").hidden=false;$("#closePlans").focus();
+  $("#plans").hidden=false;$("#closePlans").focus();cnt("plans_open");
 }
 const closePlans=()=>{$("#plans").hidden=true;if(S.view==="group"&&S.g.unlocked&&!S.g.pairs.length&&S.g.people.length>4)toast("Tap Draw names again")};
 $("#openPlans").addEventListener("click",()=>openPlans());
@@ -1858,13 +1860,14 @@ async function unlock(){
   try{
     const r=await checkKey(key,email);
     if(r.ok){PASS={ok:true,key,email,at:Date.now()};try{localStorage.setItem("wishwell-pass",JSON.stringify(PASS))}catch(e){}
-      $("#plansWhy").textContent="Your Holiday Pass is on for this device.";renderPass();render();$("#copyBtn").textContent="Copy as text";toast("Holiday Pass unlocked");return}
+      $("#plansWhy").textContent="Your Holiday Pass is on for this device.";renderPass();render();setAi();$("#copyBtn").textContent="Copy as text";cnt("key_ok");toast("Holiday Pass unlocked");return}
+    cnt("key_fail");
     m.textContent=r.reason==="device_limit"?"This key is already on 3 devices, so it can't be added here."
       :r.reason==="too_many_tries"?"Too many wrong tries from this network today. Try again tomorrow."
       :r.reason==="refunded"?"This pass was refunded, so the key doesn't work anymore."
       :r.reason==="busy"||r.reason==="not_set_up"?"Couldn't check the key right now. Try again in a minute."
       :"That key and email don't match a Holiday Pass. Check both against your receipt.";
-  }catch(e){m.textContent="Couldn't check the key right now. Check your connection and try again in a minute."}
+  }catch(e){cnt("key_fail");m.textContent="Couldn't check the key right now. Check your connection and try again in a minute."}
   btn.disabled=false;btn.textContent="Unlock";
 }
 $("#passBox").addEventListener("click",e=>{if(e.target.closest("#keyBtn"))unlock()});
@@ -1875,7 +1878,7 @@ if(!AI_ON){$("#perkAi").remove();$("#perkFreeAi").remove()}else $("#perkFreeAi")
 if(PAY){
   $("#plansT").textContent="Plans";
   const hb=document.querySelector('button[data-pay="holiday"]');
-  const a=document.createElement("a");a.className="btn primary";a.dataset.pay="holiday";a.dataset.count="buy_key";a.href=String(CFG.gumroadUrl).trim();a.target="_blank";a.rel="noopener";a.textContent="Get the Holiday Pass $4.99";
+  const a=document.createElement("a");a.className="btn primary";a.dataset.pay="holiday";a.dataset.count="buy_key";a.href=(u=>/[?&]utm_/.test(u)?u:u+(u.includes("?")?"&":"?")+"utm_source=wishwell&utm_medium=app")(String(CFG.gumroadUrl).trim());a.target="_blank";a.rel="noopener";a.textContent="Get the Holiday Pass $4.99";
   hb.replaceWith(a);
   $("#payNote").textContent="Checkout is on Gumroad. After you pay, paste the license key from your receipt above.";
   const f=$("#foot");f.textContent=f.textContent.replace("No accounts and no payments.","No accounts. The Holiday Pass is paid through Gumroad.");
@@ -1928,7 +1931,7 @@ function show(v){
 document.querySelector(".tabs").addEventListener("click",e=>{const b=e.target.closest("button[data-v]");if(b)show(b.dataset.v)});
 document.addEventListener("click",e=>{const b=e.target.closest("[data-go]");if(b)show(b.dataset.go)});
 $("#retake").addEventListener("click",()=>{qi=0;renderQuiz()});
-const openShared=()=>{const d=readHash();if(d){FAM={data:d,preview:false};S.m.famOpens++;show("family");return true}return false};
+const openShared=()=>{const d=readHash();if(d){FAM={data:d,preview:false};S.m.famOpens++;cnt("fam_open");show("family");return true}return false};
 window.addEventListener("hashchange",openShared);
 
 /* ---------- beta shopping tools (config shopTools) and the opening gift (config unwrap) ---------- */
@@ -2171,8 +2174,8 @@ if(COUP){
 function unwrapIntro(){
   const ov=$("#unwrap");if(!ov)return;
   let seen=false;try{seen=sessionStorage.getItem("ww-unwrapped")==="1"}catch(e){}
-  // A shared list in the link skips the gift, so family lands right on the list.
-  if(seen||!CFG.unwrap||readHash()){ov.remove();return}
+  // A shared list in the link skips the gift, so family lands right on the list (and #key goes straight to the key box).
+  if(seen||!CFG.unwrap||readHash()||location.hash==="#key"){ov.remove();return}
   ov.hidden=false;document.body.style.overflow="hidden";
   let done=false;
   const close=()=>{if(done)return;done=true;try{sessionStorage.setItem("ww-unwrapped","1")}catch(e){}ov.classList.add("gone");document.body.style.overflow="";setTimeout(()=>ov.remove(),480)};
@@ -2190,6 +2193,10 @@ unwrapIntro();
 
 renderQuiz();
 if(!openShared())show(S.view||"start");
+/* /app/#key (from the landing page) opens Plans at "I have a Holiday Pass key" */
+const openKey=()=>{if(!KEYS)return;openPlans("","holiday");const kb=$("#keyBox");if(kb){kb.scrollIntoView({block:"center"});kb.focus()}};
+if(location.hash==="#key")openKey();
+window.addEventListener("hashchange",()=>{if(location.hash==="#key")openKey()});
 const aiLine=$("#aiState");
 const setAi=()=>{
   if(!sample){aiLine.textContent="Using starter ideas. AI ideas coming soon.";return}
