@@ -134,7 +134,6 @@ ol.rank{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .tier .amt{font-family:Nunito;font-weight:900;font-size:26px;white-space:nowrap}
 .tier ul{margin:0;padding-left:1.1em;font-size:14px}
 .buy{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:0;line-height:1.1;text-decoration:none;border:2px solid var(--line);border-radius:10px;padding:6px 12px;min-height:48px;font-weight:700;color:var(--ink);background:var(--bg)}
-.buy .pl{font-size:11px;font-weight:500;color:var(--muted)}
 .fam li{display:grid;gap:6px;padding:10px 0;border-bottom:1px solid var(--soft)}
 .fam li.got .ft{text-decoration:line-through;color:var(--muted)}
 .fam .row .btn,.fam .row .buy{flex:0 1 auto}
@@ -278,7 +277,6 @@ footer{max-width:1100px;margin:0 auto;padding:10px max(5vw,16px) 30px;font-size:
 .cstore .links a.btn:nth-child(4n+4){--b:var(--c-pink);--s:#8a1043}
 .btn.soundBtn{--b:#fff;--f:#141414;--s:#b9bde3}
 .buy{background:var(--tag);color:#141414;border-color:#b8860b;border-radius:12px;box-shadow:0 4px 0 #b8860b;transition:transform .08s,box-shadow .08s}
-.buy .pl{color:#5a4300}
 .buy:active{transform:translateY(3px);box-shadow:0 1px 0 #b8860b}
 /* chips and quiz tiles: a rotating rainbow, tinted at rest, solid when picked */
 .chip,.tiles .tile{--cb:var(--c-teal);--ct:light-dark(#dcf3ef,#10302c);--cf:light-dark(#14655b,#6fd6c8);background:var(--ct);color:var(--cf);border:2px solid var(--cb);font-weight:700;transition:transform .08s,box-shadow .08s}
@@ -403,7 +401,7 @@ footer{max-width:1100px;margin:0 auto;padding:10px max(5vw,16px) 30px;font-size:
     </div>
     <div class="note" id="passBox" hidden></div>
     <p class="small muted" id="payNote">The passes are coming soon.</p>
-    <p class="note">How Free stays free: at launch, buy links may earn Wishwell a small commission from the store. The price you pay stays the same.</p>
+    <p class="note">How Free stays free: later on, buy links may earn Wishwell a small commission from the store. The price you pay stays the same.</p>
   </div>
 </div>
 <div class="modal" id="copyM" hidden role="dialog" aria-modal="true" aria-label="Copy text">
@@ -1149,7 +1147,7 @@ const toast=t=>{const el=$("#toast");el.textContent=t;el.hidden=false;clearTimeo
 const money=(lo,hi)=>lo===hi?"$"+lo:"$"+lo+" to $"+hi;
 const est=it=>it.hi?"est. "+money(it.lo,it.hi):"";
 const shopUrl=it=>it.url||("https://www.amazon.com/s?k="+encodeURIComponent(it.search||it.title));
-const buyLink=(it,extra)=>`<a class="buy" href="${esc(shopUrl(it))}" target="_blank" rel="noopener sponsored" ${extra||""}>Buy<span class="pl">Paid link</span></a>`;
+const buyLink=(it,extra)=>`<a class="buy" href="${esc(shopUrl(it))}" target="_blank" rel="nofollow noopener" ${extra||""}>Buy</a>`;
 const byId=id=>S.items.find(i=>i.id===id);
 const nm=()=>S.name.trim()||(S.forWho==="me"?"My":"Their");
 async function copy(text,ok){
