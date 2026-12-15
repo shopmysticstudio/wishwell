@@ -50,6 +50,8 @@
   .msg{min-height:1.4em;font-size:15px;color:var(--gold);margin:0}
   .small{font-size:14px;color:#c9c6dd;line-height:1.5}
   a{color:var(--gold)}
+  .make{display:inline-block;text-decoration:none;margin:0 0 18px}
+  .toast{position:fixed;left:50%;bottom:max(20px,env(safe-area-inset-bottom));transform:translateX(-50%);max-width:min(92vw,460px);background:var(--cream);color:#1b1e38;font-weight:800;font-size:15px;line-height:1.4;padding:12px 18px;border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.35);z-index:10}
   footer{max-width:720px;margin:0 auto;padding:6px 20px 34px;font-size:13px;color:#a9a6c2;line-height:1.6}
 </style>
 </head>
@@ -58,6 +60,7 @@
   <a class="top" href="../"><img src="../img/mark.png" alt="" width="44" height="44"><b>Wishwell</b></a>
   <h1>Shopper coupon codes</h1>
   <p class="lead">Codes other shoppers found, grouped by store. Copy one, try it at checkout, then tap whether it worked so the good ones rise to the top.</p>
+  <a class="btn make" href="../app/">Make a wishlist</a>
   <div id="list"><p class="none">Loading codes...</p></div>
 
   <section class="store" aria-labelledby="addh">
@@ -82,6 +85,7 @@
   Codes come from shoppers, not the stores, so a code may not work. <a href="../privacy/">Privacy</a><br>
   © 2026 Wishwell. All rights reserved.
 </footer>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 <script>
 (function(){
   var API="https://wishwell-ai-ideas.shopmysticstudio.workers.dev/codes";
@@ -107,13 +111,22 @@
   $("#st").innerHTML=STORES.map(function(s){return '<option value="'+s[0]+'">'+esc(s[1])+'</option>'}).join("");
   $("#list").addEventListener("click",function(e){var b=e.target.closest("button[data-a]");if(!b)return;var row=b.closest(".code");
     var c=CODES.filter(function(x){return String(x.id)===row.dataset.id})[0];if(!c)return;var a=b.dataset.a;
-    if(a==="copy"){try{navigator.clipboard.writeText(c.code);b.textContent="Copied"}catch(err){}setTimeout(function(){b.textContent="Copy"},1500);return}
+    if(a==="copy"){
+      var bad=function(){toast("Couldn't copy. Press and hold the code to select it, then copy.")};
+      var ok=function(){b.textContent="Copied";count("coupon_copy");setTimeout(function(){b.textContent="Copy"},1500)};
+      try{navigator.clipboard.writeText(c.code).then(ok,bad)}catch(err){bad()}
+      return}
     if(VOTES[c.id]===a)return;
-    post("/vote",{id:c.id,vote:a}).then(function(r){if(r[0]!==200){alertMsg(r[0]===429?"That's a lot of taps today. Try again tomorrow.":"That didn't go through. Try again in a bit.");return}
+    post("/vote",{id:c.id,vote:a}).then(function(r){if(r[0]!==200){toast(r[0]===429?"That's a lot of taps today. Try again tomorrow.":"That didn't go through. Try again in a bit.");return}
       var prev=VOTES[c.id];if(prev==="worked"||prev==="failed")c[prev]=Math.max(0,c[prev]-1);if(a==="worked"||a==="failed")c[a]++;
-      VOTES[c.id]=a;try{localStorage.setItem("wishwell-coupon-votes",JSON.stringify(VOTES))}catch(err){}render();
-      alertMsg(a==="worked"?"Thanks for letting other shoppers know.":a==="report"?"Thanks. Reported codes get hidden.":"Thanks. Codes that keep failing get hidden.")})});
+      VOTES[c.id]=a;try{localStorage.setItem("wishwell-coupon-votes",JSON.stringify(VOTES))}catch(err){}render();count("coupon_vote");
+      toast(a==="worked"?"Thanks for letting other shoppers know.":a==="report"?"Thanks. Reported codes get hidden.":"Thanks. Codes that keep failing get hidden.")})});
   function alertMsg(t){$("#msg").textContent=t}
+  // Vote and copy notes show at the bottom of the screen, where they can be seen from any code.
+  var toastT=0;
+  function toast(t){var el=$("#toast");el.textContent=t;el.hidden=false;clearTimeout(toastT);toastT=setTimeout(function(){el.hidden=true},3200)}
+  // Named counts through count.js (same sharing choice); queued until it loads.
+  function count(ev){try{if(window.wwCount)window.wwCount(ev);else if((localStorage.getItem("wishwell-share-ok")||"")!=="no")(window.wwCountQ=window.wwCountQ||[]).push(ev)}catch(err){}}
   $("#add").addEventListener("submit",function(e){e.preventDefault();var code=$("#code").value.trim().replace(/\s+/g,"").toUpperCase();if(!code)return;
     post("/add",{store:$("#st").value,code:code,about:$("#about").value.trim(),expires:$("#exp").value,website:$("#website").value}).then(function(r){var b=r[1]||{};
       if(r[0]===200){$("#code").value="";$("#about").value="";$("#exp").value="";alertMsg(b.code?"Shared. Thanks!":"Thanks, it's in.");load()}
