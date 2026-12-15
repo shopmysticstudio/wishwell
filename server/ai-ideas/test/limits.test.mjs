@@ -49,4 +49,10 @@ const rows = sql.prepare("SELECT k FROM ai_use").all().map(r => r.k).join(" ");
 assert.ok(!/device|1\.2\.3\.4|2001/.test(rows), rows);
 assert.equal(worker._test.network("2001:DB8:1:2:3:4:5:6"), "2001:db8:1:2::/64");
 assert.equal(worker._test.network("2001:db8::1"), "2001:db8:0:0::/64");
+// The 5-a-minute limiter is keyed by the network (an IPv6 /64), like the other limiters.
+const pmKeys = [];
+env.PER_MINUTE = { async limit({ key }) { pmKeys.push(key); return { success: true }; } };
+await ask("deviceHHHHHHHHHHHHHH", "2001:db8:9:9::1"); await ask("deviceHHHHHHHHHHHHHH", "2001:db8:9:9::2");
+assert.deepEqual(pmKeys, ["2001:db8:9:9::/64", "2001:db8:9:9::/64"]);
+delete env.PER_MINUTE;
 console.log("all limit tests passed");

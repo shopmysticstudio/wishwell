@@ -78,4 +78,12 @@ sql.exec("UPDATE codes SET removed = 1 WHERE store = 'walmart' AND code = 'WM5'"
 assert.ok(!(await call("/codes", {}))[1].codes.some(c => c.code === "WM5"));
 // Nothing about devices or networks in D1.
 assert.doesNotMatch(JSON.stringify(sql.prepare("SELECT * FROM codes").all()), /device|1\.2\.3\.4|9\.9/);
+// The CODES limiter is keyed by the network, not the device id a caller sends (a new id is no fresh minute).
+const keys = [];
+env.CODES = { async limit({ key }) { keys.push(key); return { success: keys.length < 3 }; } };
+await call("/codes", {}, "deviceKEY1000000001", undefined, "2001:db8:1:2::5");
+await call("/codes", {}, "deviceKEY2000000002", undefined, "2001:db8:1:2::6");
+[s, b] = await call("/codes", {}, "deviceKEY3000000003", undefined, "2001:db8:1:2::7");
+assert.deepEqual(keys, ["2001:db8:1:2::/64", "2001:db8:1:2::/64", "2001:db8:1:2::/64"]); assert.equal(s, 429);
+delete env.CODES;
 console.log("all code tests passed");

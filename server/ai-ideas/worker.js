@@ -2297,14 +2297,14 @@ async function handle(request, env, ctx) {
       later(go().catch(async () => { for (const t of FUNNEL_TABLES) await env.DB.prepare(t).run(); await go(); }));
       return done;
     }
-    /* /codes: shared discount codes. Before the per-minute limit, which is per network; these are
-       limited per device instead (CODES rate limit and daily caps in KV). */
+    /* /codes: shared discount codes. Before the per-minute limit, with their own CODES limiter per network
+       (a made-up device id must not get a fresh minute), and daily caps per device in KV. */
     if (path.startsWith("/codes")) {
       if (!env.DB || !env.KV) return reply({ error: "not_set_up" }, 429);
       const dev = String(request.headers.get("x-device-id") || "");
       if (path !== "/codes" && !/^[A-Za-z0-9_-]{16,64}$/.test(dev)) return reply({ error: "no_device" }, 400);
       if (env.CODES && typeof env.CODES.limit === "function") {
-        try { const { success } = await env.CODES.limit({ key: dev || network(ip) }); if (!success) return reply({ error: "rate_limited" }, 429); } catch (e) {}
+        try { const { success } = await env.CODES.limit({ key: network(ip) }); if (!success) return reply({ error: "rate_limited" }, 429); } catch (e) {}
       }
       const ensure = () => env.DB.prepare("CREATE TABLE IF NOT EXISTS codes (id INTEGER PRIMARY KEY AUTOINCREMENT, store TEXT NOT NULL, code TEXT NOT NULL, about TEXT NOT NULL DEFAULT '', expires TEXT NOT NULL DEFAULT '', added TEXT NOT NULL, worked INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0, reported INTEGER NOT NULL DEFAULT 0, removed INTEGER NOT NULL DEFAULT 0, UNIQUE (store, code))").run();
       const safely = async f => { try { return await f(); } catch (e) { await ensure(); return await f(); } };
@@ -2339,7 +2339,7 @@ async function handle(request, env, ctx) {
       } catch (e) { return reply({ error: "save_failed" }, 429); }
     }
     if (env.PER_MINUTE && typeof env.PER_MINUTE.limit === "function") {
-      try { const { success } = await env.PER_MINUTE.limit({ key: ip }); if (!success) return reply({ error: "rate_limited" }, 429); } catch (e) {}
+      try { const { success } = await env.PER_MINUTE.limit({ key: network(ip) }); if (!success) return reply({ error: "rate_limited" }, 429); } catch (e) {}
     }
     /* /waitlist: "Notify me at launch" on the website. Open even while the AI is beta only. */
     if (path === "/waitlist") {
