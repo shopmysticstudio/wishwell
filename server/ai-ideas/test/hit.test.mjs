@@ -50,6 +50,24 @@ assert.equal(await hit({ p: "/" }, "https://localhost"), 403);
 // Past the per-network limit, hits are quietly dropped.
 hitsLeft = 0; assert.equal(await hit({ p: "/" }), 204);
 assert.equal(sql.prepare("SELECT SUM(n) s FROM analytics").get().s, before);
+// New events (Dec 15) are counted; a utm source (u) on any event is kept as ref "utm:<u>", cleaned, or ignored.
+hitsLeft = 1000;
+for (const e of ["advent", "games_buy", "plans_open", "key_ok", "key_fail", "fam_open", "fam_mark", "draw_names", "coupon_copy", "coupon_vote"]) assert.equal(await hit({ p: "/advent/", e, d: "phone" }), 204);
+assert.equal(sql.prepare("SELECT COUNT(DISTINCT event) c FROM analytics WHERE page = '/advent/'").get().c, 10);
+await hit({ p: "/", e: "view", r: "instagram.com", u: "TikTok_Ad-1", d: "phone" });
+await hit({ p: "/app/", e: "try_free", u: "reddit", d: "phone" });
+await hit({ p: "/app/", e: "try_free", u: "reddit", d: "phone" });
+await hit({ p: "/", e: "view", r: "instagram.com", u: "bad source!", d: "desktop" });   // junk u: the referrer as before
+await hit({ p: "/", e: "view", u: "x".repeat(41), d: "desktop" });                      // too long: dropped
+await hit({ p: "/", e: "view", u: "", r: "google.com", d: "desktop" });
+const refs = sql.prepare("SELECT page, event, ref, dev, n FROM analytics WHERE ref LIKE 'utm:%' OR (dev = 'desktop' AND page = '/' AND event = 'view' AND ref != '') ORDER BY ref, page").all().map(r => ({ ...r }));
+assert.deepEqual(refs, [
+  { page: "/", event: "view", ref: "google.com", dev: "desktop", n: 1 },
+  { page: "/", event: "view", ref: "instagram.com", dev: "desktop", n: 1 },
+  { page: "/app/", event: "try_free", ref: "utm:reddit", dev: "phone", n: 2 },
+  { page: "/", event: "view", ref: "utm:tiktok_ad-1", dev: "phone", n: 1 }]);
+assert.equal(worker._test.cleanHit({ e: "key_ok", u: "ig" }, 5).ref, "utm:ig");
+assert.equal(worker._test.cleanHit({ e: "key_ok", r: "instagram.com" }, 5).ref, "", "no referrer on clicks, as before");
 // An older table without the hour column still gets counted (before migration 0008), and the
 // migration keeps those rows with hour -1.
 { const old = new DatabaseSync(":memory:"); const real = sql;

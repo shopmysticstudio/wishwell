@@ -857,15 +857,19 @@ async function aiRun(env, job, model, input) {
 /* ---------- page counter (/hit) ---------- */
 // Only these pages and events are counted; anything else is dropped. No ids, addresses or full URLs.
 const HIT_PAGES = ["/", "/app/", "/beta/", "/beta/home/", "/beta/advent/", "/advent/", "/privacy/", "/coupons/"];
-const HIT_EVENTS = ["view", "try_free", "buy_key", "play_badge", "waitlist_signup", "key_unlock", "coupons", "share_yes"];
+const HIT_EVENTS = ["view", "try_free", "buy_key", "play_badge", "waitlist_signup", "key_unlock", "coupons", "share_yes",
+  "advent", "games_buy", "plans_open", "key_ok", "key_fail", "fam_open", "fam_mark", "draw_names", "coupon_copy", "coupon_vote"];
+// ref is the referrer's domain (views only), or "utm:" and the page's utm source when one comes as u (any event).
 function cleanHit(raw, startHourUtc) {
   if (!raw || typeof raw !== "object") return null;
   const event = String(raw.e || "view");
   if (!HIT_EVENTS.includes(event)) return null;
   const p = String(raw.p || "");
   const page = HIT_PAGES.includes(p) ? p : "other";
+  const u = String(raw.u == null ? "" : raw.u).toLowerCase();
   let ref = event === "view" ? String(raw.r || "").toLowerCase().replace(/^www\./, "") : "";
   if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(ref) || ref.length > 80) ref = "";
+  if (/^[a-z0-9_-]{1,40}$/.test(u)) ref = "utm:" + u;
   const dev = raw.d === "phone" ? "phone" : "desktop";
   const { day, hour } = etNow(startHourUtc);
   return { day, hour, page, event, ref, dev };
