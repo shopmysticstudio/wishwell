@@ -4,6 +4,9 @@
 import assert from "node:assert/strict";
 const dir = process.argv[2] || new URL("..", import.meta.url).pathname.replace(/\/$/, "");
 const { _test: T } = (await import(dir + "/worker.js")).default;
+// rankPool adds a little random jitter; a seeded random makes this test the same every run (production keeps Math.random).
+let seed = Number(process.env.LEARNED_SEED || 20261215) >>> 0;
+Math.random = () => { seed = (seed + 0x6D2B79F5) >>> 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const P = (t, c, lo, hi, ints = ["Books"]) => ({ k: T.ideaKey(t), t, c, lo, hi, shown: 4, kept: 1, top: 0, cut: 0, ints });
 const pool = [P("Star atlas book", "Books", 15, 35), P("Reading pillow", "Room", 20, 45), P("Mystery novel", "Books", 10, 20),
   P("Bookend set", "Room", 15, 30), P("Book light", "Books", 9, 24), P("Clip-on reading lamp", "Books", 12, 25),
