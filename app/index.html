@@ -997,11 +997,11 @@ function sendSignal(){
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden"){sendSignal();logFlush()}});
 /* Anonymous round log, to train better suggestions: each round's quiz answers (never Details text or a
    name) and every idea shown with what was done with it. Uses a random id made for each quiz, not the
-   device id. Off when the browser asks sites not to track. */
-/* The round log goes to /r (some blockers drop any path called /log). If the browser asks sites not to track
-   (Do Not Track or Global Privacy Control), nothing is sent unless the person taps Share on the pop-up or the
-   Share my past picks button; that choice is kept on this device. */
-const LOG_BASE=AI_ON&&location.hostname==="shopmysticstudio.github.io"?String(CFG.aiUrl).trim().replace(/\/+$/,"")+"/r":"";
+   device id. On by default; off after No thanks on the pop-up or with the Share tab switch off. */
+/* The round log goes to /r (some blockers drop any path called /log). Sent only from these sites (add a custom
+   domain here when there is one). */
+const LOG_HOSTS=["shopmysticstudio.github.io"];
+const LOG_BASE=AI_ON&&LOG_HOSTS.includes(location.hostname)?String(CFG.aiUrl).trim().replace(/\/+$/,"")+"/r":"";
 let LOGOK="";try{LOGOK=localStorage.getItem("wishwell-share-ok")||""}catch(e){}
 const setLogOk=v=>{LOGOK=v;try{localStorage.setItem("wishwell-share-ok",v)}catch(e){}};
 let LOG_URL=LOG_BASE&&LOGOK!=="no"?LOG_BASE:"";
