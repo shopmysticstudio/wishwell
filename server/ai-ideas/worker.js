@@ -1201,17 +1201,28 @@ async function runAll(db, st) {
 // plus "seeds": what people of each age group and budget kept most, so round 1 starts from something.
 // A table an older database doesn't have yet reads as empty; any other error (D1 over its limit) stays an error.
 const noTable = p => p.catch(e => { if (/no such table/i.test(String(e && e.message || e))) return { results: [] }; throw e; });
+/* Titles that never go out in /list or /pool (launch fix, Dec 15): anything like a link, web address, email or
+   @handle (the codes filter), and a short list of swear words and slurs. */
+const BAD_WORDS = /\b(fuck\w*|shit|shits|shitty|bullshit|bitch\w*|cunt\w*|asshole\w*|whore\w*|slut\w*|porn\w*|nigg\w*|fag|fags|faggot\w*|retard\w*|rape|raped|rapist\w*|nazi\w*|hitler|kys|dildo\w*|cum|penis\w*|vagina\w*|tranny|spic|spics|chink\w*|kike\w*|wetback\w*)\b/i;
+const badTitle = t => linkish.test(String(t || "")) || BAD_WORDS.test(String(t || ""));
 async function poolList(db) {
   const base = await mapList(db);
   const gaps = (await noTable(db.prepare("SELECT key, term, title, category, lo, hi FROM gap_ideas ORDER BY day DESC LIMIT 400").all())).results || [];
   const have = new Set(base.pool.map(p => p.k));
   for (const g of gaps) if (!have.has(g.key)) base.pool.push({ k: g.key, t: g.title, c: g.category, lo: g.lo, hi: g.hi, shown: 0, kept: 0, top: 0, cut: 0, ints: [], gap: g.term });
-  const rows = (await noTable(db.prepare(`SELECT r.age AS age, r.budget AS budget, i.title AS title, i.category AS category,
-      SUM(i.outcome IN ('kept', 'top')) AS k, SUM(i.outcome = 'cut') AS c
+  base.pool = base.pool.filter(p => !badTitle(p.t));
+  /* Seeds come from the round log, which anyone can post to, so (launch fix, Dec 15) a title only becomes a seed
+     when the pool already has it (ideas or gap_ideas), it is a starter idea (SEEDS), or it was kept in 3 or more
+     different lists on 2 or more different days. */
+  const rows = (await noTable(db.prepare(`WITH strong AS (SELECT i.idea_key AS key FROM round_ideas i JOIN rounds r ON r.list_id = i.list_id AND r.round = i.round
+      WHERE i.outcome IN ('kept', 'top') GROUP BY i.idea_key HAVING COUNT(DISTINCT i.list_id) >= 3 AND COUNT(DISTINCT r.day) >= 2)
+    SELECT r.age AS age, r.budget AS budget, i.idea_key AS key, i.title AS title, i.category AS category,
+      SUM(i.outcome IN ('kept', 'top')) AS k, SUM(i.outcome = 'cut') AS c, MAX(i.src = 'seed') AS sd,
+      (i.idea_key IN (SELECT key FROM ideas) OR i.idea_key IN (SELECT key FROM gap_ideas) OR i.idea_key IN (SELECT key FROM strong)) AS known
     FROM rounds r JOIN round_ideas i ON i.list_id = r.list_id AND i.round = r.round
-    GROUP BY r.age, r.budget, i.idea_key HAVING k >= 1 AND k > c ORDER BY k - c DESC, k DESC LIMIT 1500`).all())).results || [];
+    GROUP BY r.age, r.budget, i.idea_key HAVING k >= 1 AND k > c AND (known OR sd) ORDER BY k - c DESC, k DESC LIMIT 1500`).all())).results || [];
   const seeds = {};
-  const put = (key, r) => { const a = seeds[key] || (seeds[key] = []); if (a.length < 12 && !brandRe.test(r.title)) a.push([r.title, r.category, r.k, r.c]); };
+  const put = (key, r) => { const a = seeds[key] || (seeds[key] = []); if (a.length < 12 && !brandRe.test(r.title) && !badTitle(r.title) && (r.known || SEED_KEYS.has(r.key))) a.push([r.title, r.category, r.k, r.c]); };
   for (const r of rows) { put((r.age || "") + "|" + (r.budget || ""), r); put((r.age || "") + "|", r); put("|" + (r.budget || ""), r); }
   base.seeds = seeds;
   base.votes = await agreedVotes(db);
@@ -1358,11 +1369,14 @@ async function snapBuild(db) {
    - low: "already have it" at least twice and more often than kept, so it moves down.
    - proven: kept or starred at least twice and by at least 1 in 5 who saw it. Two of these lead an AI round.
    - catScore: learned category scores, how much more or less often each kind of gift is kept than average,
-     smoothed so a small category can't swing far, -1.5 to 1.5. */
+     smoothed so a small category can't swing far, -1.5 to 1.5.
+   Shows, keeps, "have it" and taps count different lists, not rows (launch fix, Dec 15), so one list posted
+   many times can't make an idea proven or retire it. */
 const RETIRE_SHOWS = 12;
 async function shownStats(db) {
-  const rows = (await noTable(db.prepare(`SELECT i.idea_key AS k, COUNT(*) AS n, SUM(i.outcome IN ('kept', 'top')) AS kp, SUM(i.outcome = 'have') AS h,
-      SUM(i.buy_tap) + SUM(i.share_tap) AS t FROM round_ideas i JOIN rounds r ON r.list_id = i.list_id AND r.round = i.round
+  const rows = (await noTable(db.prepare(`SELECT i.idea_key AS k, COUNT(DISTINCT i.list_id) AS n, COUNT(DISTINCT CASE WHEN i.outcome IN ('kept', 'top') THEN i.list_id END) AS kp,
+      COUNT(DISTINCT CASE WHEN i.outcome = 'have' THEN i.list_id END) AS h,
+      COUNT(DISTINCT CASE WHEN i.buy_tap > 0 OR i.share_tap > 0 THEN i.list_id END) AS t FROM round_ideas i JOIN rounds r ON r.list_id = i.list_id AND r.round = i.round
     WHERE r.backfill = 0 GROUP BY i.idea_key HAVING (n >= ?1 AND kp = 0 AND t = 0) OR (h >= 2 AND h > kp) OR (kp >= 2 AND kp * 5 >= n)`).bind(RETIRE_SHOWS).all())).results || [];
   const retire = [], low = [], proven = {};
   for (const r of rows) {
@@ -1796,6 +1810,7 @@ async function logCounts(env) {
 const SEED_AGES = { "13+": ["teen", "young", "adult", "mid", "older"], "18+": ["young", "adult", "mid", "older"] };
 const SEEDS = SEED_ROWS.map(([t, c, lo, hi, ints, ages, m]) => ({ k: ideaKey(t), t, c, lo, hi, shown: 0, kept: 0, top: 0, cut: 0, ints: [],
   seed: 1, sints: ints.split(","), ages: ages.split(",").flatMap(a => SEED_AGES[a] || [a]), ...(m ? { men: 1 } : {}) }));
+const SEED_KEYS = new Set(SEEDS.map(s => s.k));
 // The pool with starter ideas added (a saved idea with the same key wins).
 function withSeeds(data) {
   const have = new Set(data.pool.map(p => p.k));
@@ -2154,7 +2169,7 @@ async function nodeHandle(request, env, path) {
 /* ---------- handler ---------- */
 export default {
   // For tests only; not used by Cloudflare.
-  _test: { aiPaidUsed, AIP, daysLeft, overSoft, overHard, CORE_PATHS, listHash, SNAP, RD, USE, STOPS, overStop, aiGuess, aiReserve, AIG, readsToday, poolSnap, nodeTerm, NODE_BAD, rankPool, withSeeds, thinTerms, tagOf, voteStatements, tagWork, agreedVotes, poolList, findingStatements, gapFill, mapFill, aiLeft, gapTerm, cleanDeck, wildCount, catCap, properNames, mapItems, mapMessages, parseFactors, mapList, MAP_TABLE, cleanLog, logStatements, crowdCategories, closeness, cleanCode, listCodes, cleanHit, crowdHints, genericKind, readPayload, buildMessages, parseIdeas, poolRecord, poolStatements, signalStatements, ideaKey, network, reserve, windows, parsePhoto, photoMessages },
+  _test: { badTitle, shownStats, aiPaidUsed, AIP, daysLeft, overSoft, overHard, CORE_PATHS, listHash, SNAP, RD, USE, STOPS, overStop, aiGuess, aiReserve, AIG, readsToday, poolSnap, nodeTerm, NODE_BAD, rankPool, withSeeds, thinTerms, tagOf, voteStatements, tagWork, agreedVotes, poolList, findingStatements, gapFill, mapFill, aiLeft, gapTerm, cleanDeck, wildCount, catCap, properNames, mapItems, mapMessages, parseFactors, mapList, MAP_TABLE, cleanLog, logStatements, crowdCategories, closeness, cleanCode, listCodes, cleanHit, crowdHints, genericKind, readPayload, buildMessages, parseIdeas, poolRecord, poolStatements, signalStatements, ideaKey, network, reserve, windows, parsePhoto, photoMessages },
 
   async scheduled(event, env, ctx) {
     env = { ...env, DB: metered(env.DB), KV: meteredKV(env.KV, env) };

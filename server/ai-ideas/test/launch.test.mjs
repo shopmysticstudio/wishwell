@@ -82,4 +82,28 @@ const before = aiCalls;
 assert.equal(s, 429); assert.equal(b.error, "ai_unavailable", "past today's slice"); assert.equal(aiCalls, before, "no AI call");
 assert.equal(get("aipaidday:" + day), 2 * g); assert.ok(get("aipaid:" + month) <= Math.floor(L * 2.5 * g));
 
+/* ---------- 6. Seeds from the round log: only known titles or ones kept widely; links and swear words never go out ---------- */
+{
+  const R = (lidv, d, title, out = "kept", src = "ai") => { sql.exec(`INSERT OR IGNORE INTO rounds (list_id, round, day, hour, surface, source, age, budget) VALUES ('${lidv}', 1, '${d}', 1, 'web', 'mixed', 'teen', '75')`);
+    sql.exec(`INSERT INTO round_ideas (list_id, round, pos, idea_key, title, category, src, outcome) VALUES ('${lidv}', 1, (SELECT COUNT(*) FROM round_ideas WHERE list_id = '${lidv}'), '${T.ideaKey(title)}', '${title}', 'Room', '${src}', '${out}')`); };
+  sql.exec(`INSERT INTO ideas (key, title, category, lo_sum, hi_sum, shown, kept, top, cut, first_day, last_day) VALUES ('galaxy projector', 'Galaxy projector', 'Room', 20, 40, 1, 0, 0, 0, '${day}', '${day}')`);
+  R("s1", "2026-12-01", "Galaxy projector");                       // in the pool: a seed after one keep
+  R("s1", "2026-12-01", "Buy my mixtape");                         // unknown, kept once: not a seed
+  for (let i = 0; i < 5; i++) R("s2", "2026-12-01", "Buy my mixtape");   // one list many times: still not
+  R("s3", "2026-12-01", "Lava lamp"); R("s4", "2026-12-01", "Lava lamp"); R("s5", "2026-12-02", "Lava lamp");   // 3 lists, 2 days
+  R("s6", "2026-12-01", "Snow globe"); R("s7", "2026-12-01", "Snow globe"); R("s8", "2026-12-01", "Snow globe"); // 3 lists, 1 day: not yet
+  R("s9", "2026-12-01", "High-contrast board book set", "kept", "seed");   // a starter idea
+  for (const l of ["sa", "sb", "sc"]) R(l, l === "sa" ? "2026-12-01" : "2026-12-03", "Get gifts at scam.com"); // widely kept, but a link
+  const [, pb] = await call("/pool", {}, { headers: { "x-beta-code": "TESTCODE12" }, e: { ...env, BETA_CODE: "TESTCODE12" } });
+  const seedTitles = new Set(Object.values(pb.seeds).flat().map(x => x[0]));
+  assert.ok(seedTitles.has("Galaxy projector") && seedTitles.has("Lava lamp") && seedTitles.has("High-contrast board book set"), [...seedTitles].join(", "));
+  for (const t of ["Buy my mixtape", "Snow globe", "Get gifts at scam.com"]) assert.ok(!seedTitles.has(t), t);
+  // Shown stats count lists, not rows: one list keeping an idea 5 times is not a proven keeper.
+  for (let i = 0; i < 5; i++) R("p1", "2026-12-01", "Bubble machine");
+  R("p2", "2026-12-01", "Bubble machine", "none"); R("p3", "2026-12-01", "Bubble machine", "none");
+  let st = await T.shownStats(env.DB); assert.equal(st.proven["bubble machine"], undefined);
+  R("p4", "2026-12-02", "Bubble machine");
+  st = await T.shownStats(env.DB); assert.equal(st.proven["bubble machine"], 0.5, "kept in 2 of 4 lists");
+}
+
 console.log("launch tests passed");
