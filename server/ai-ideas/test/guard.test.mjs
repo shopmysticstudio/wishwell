@@ -93,6 +93,28 @@ for (const [kind, name] of [["kvr", "KV_READS_STOP"], ["kvw", "KV_WRITES_STOP"],
   assert.equal(aiCalls, before);
   T.USE.total[kind] = 0;
 }
+// Past a soft stop (under the hard one, 2x unless set) only the optional routes close; core routes keep going.
+const post = (path, body, e, method = "POST") => worker.fetch(new Request("https://w.example" + path, { method, body: method === "POST" ? JSON.stringify(body) : undefined, headers: { Origin: "https://shopmysticstudio.github.io", "content-type": "application/json", "CF-Connecting-IP": "1.2.3.4" } }), e, { waitUntil() {} });
+for (const [kind, name] of [["reqs", "REQUESTS_STOP"], ["kvw", "KV_WRITES_STOP"], ["kvr", "KV_READS_STOP"]]) {
+  const softEnv = { ...env, [name]: "100" };
+  T.USE.total[kind] = 150;
+  assert.equal(T.overSoft(softEnv), kind); assert.equal(T.overHard(softEnv), "");
+  let r = await post("/rank", { n: 4, ints: ["Puzzles"], budget: "any", age: "toddler" }, softEnv);
+  assert.equal(r.status, 200, kind + " /rank stays open past the soft stop");
+  assert.equal((await post("/v", { p: "/", e: "view" }, softEnv)).status, 204, kind + " /v stays open");
+  r = await post("/codes", { store: "amazon" }, softEnv); assert.equal(r.status, 200); assert.deepEqual(await r.json(), { codes: [] }, kind + " codes closed");
+  r = await post("/swipe/get", { id: "a".repeat(24) }, softEnv); assert.equal(r.status, 503, kind + " swipes closed");
+  r = await post("/signal", { kept: ["x"] }, softEnv); assert.equal(r.status, 503, kind + " signal closed");
+  r = await post("/reward", { level: 1 }, softEnv); assert.equal(r.status, 503, kind + " rewards closed");
+  // Past the hard stop (2x) the core routes close too; a set hard stop is used as is.
+  T.USE.total[kind] = 200;
+  assert.equal(T.overHard(softEnv), kind);
+  r = await post("/rank", { n: 4, ints: ["Puzzles"], budget: "any", age: "toddler" }, softEnv); assert.equal(r.status, 503, kind + " hard stop");
+  assert.equal(T.overHard({ ...softEnv, [{ reqs: "REQUESTS_HARD_STOP", kvw: "KV_WRITES_HARD_STOP", kvr: "KV_READS_HARD_STOP" }[kind]]: "500" }), "");
+  T.USE.total[kind] = 0;
+}
+// CORS preflights aren't counted as requests.
+{ const p0 = T.USE.pend.reqs; await post("/rank", null, env, "OPTIONS"); assert.equal(T.USE.pend.reqs, p0, "OPTIONS not counted"); await post("/rank", { n: 2 }, env); assert.equal(T.USE.pend.reqs, p0 + 1); }
 // The pool snapshot is read from and written to KV, and those are counted too.
 T.AIG.seeded = false; sql.exec(`DELETE FROM ai_use WHERE k LIKE 'aiguard:%'`); sql.exec(`DELETE FROM ai_use WHERE k LIKE 'calls:%'`);
 const kv0 = T.USE.pend.kvr + T.USE.total.kvr;

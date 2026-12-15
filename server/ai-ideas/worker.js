@@ -1216,8 +1216,19 @@ const RD = { day: "", pend: 0, total: 0, at: 0, blocked: "" };
    and 50M rows written, KV 10M reads and 1M writes, 10M requests), so a month can't go over even at the
    stop every day. Counted per isolate and added to ai_use (reads:<day>, writes:<day>, kvr:<day>,
    kvw:<day>, reqs:<day>) within a minute. Past a D1 stop every query fails like D1's own limit (the
-   site gets starter ideas); past a KV or request stop the Worker answers busy until midnight UTC. */
+   site gets starter ideas); past a KV or request stop the optional routes answer busy until midnight UTC, and
+   past its hard stop (below) every route does. */
 const STOPS = { reads: ["D1_READS_STOP", 300e6], writes: ["D1_WRITES_STOP", 800000], kvr: ["KV_READS_STOP", 150000], kvw: ["KV_WRITES_STOP", 15000], reqs: ["REQUESTS_STOP", 150000] };
+/* Soft and hard stops for requests and KV (launch fix, Dec 15, 2026), so nobody can shut the whole site off by
+   flooding one route. Past a soft stop above (REQUESTS_STOP, KV_READS_STOP, KV_WRITES_STOP) only the optional
+   routes close (tagging, codes, swipes, map votes, rewards, signal and the like); the core routes in CORE_PATHS
+   keep going until the hard stop, 2x the soft one unless set. At the hard stops a whole month still stays inside
+   the Workers Paid amounts: 31 x 300,000 requests is 9.3M of 10M, 31 x 300,000 KV reads is 9.3M of 10M and
+   31 x 30,000 KV writes is 930,000 of 1M. */
+const HARD = { kvr: "KV_READS_HARD_STOP", kvw: "KV_WRITES_HARD_STOP", reqs: "REQUESTS_HARD_STOP" };
+const CORE_PATHS = new Set(["/", "/verify", "/rank", "/list", "/pool", "/step", "/hit", "/log"]);
+// A request's route, with the short names (/r, /v, /f) read as the long ones.
+const routeOf = url => { const p = new URL(url).pathname.replace(/\/+$/, "") || "/"; return p === "/r" ? "/log" : p === "/v" ? "/hit" : p === "/f" ? "/step" : p; };
 const USE = { pend: { writes: 0, kvr: 0, kvw: 0, reqs: 0 }, total: { writes: 0, kvr: 0, kvw: 0, reqs: 0 } };
 const readLimitErr = e => /7500|rows? read|row read|daily limit|exceeded/i.test(String(e && e.message || e));
 function meter(r) {
@@ -1233,6 +1244,18 @@ const stopAt = (env, kind) => num(env[STOPS[kind][0]], STOPS[kind][1]);
 function overStop(env) {
   if (RD.day !== today()) return "";
   for (const kind of Object.keys(STOPS)) if (used(kind) >= stopAt(env, kind)) return kind;
+  return "";
+}
+const hardAt = (env, kind) => num(env[HARD[kind]], 2 * stopAt(env, kind));
+// The request or KV kind past its soft stop (overSoft) or its hard stop (overHard) today, or "".
+function overSoft(env) {
+  if (RD.day !== today()) return "";
+  for (const kind of Object.keys(HARD)) if (used(kind) >= stopAt(env, kind)) return kind;
+  return "";
+}
+function overHard(env) {
+  if (RD.day !== today()) return "";
+  for (const kind of Object.keys(HARD)) if (used(kind) >= hardAt(env, kind)) return kind;
   return "";
 }
 let stopEnv = {};
@@ -1254,10 +1277,11 @@ function metered(db) {
       return r;
     } };
 }
-// KV with every read and write counted (a delete counts as a write). Past a KV stop it throws.
+// KV with every read and write counted (a delete counts as a write). Past a KV hard stop it throws (past the soft
+// stop the optional routes are already closed, so what still runs here is core).
 function meteredKV(kv, env) {
   if (!kv || kv.__m) return kv;
-  const gate = kind => { USE.pend[kind]++; if (RD.day === today() && used(kind) > stopAt(env, kind)) throw new Error("kv daily stop (" + kind + ")"); };
+  const gate = kind => { USE.pend[kind]++; if (RD.day === today() && used(kind) > hardAt(env, kind)) throw new Error("kv daily stop (" + kind + ")"); };
   return { __m: true, __kv: kv,
     get: (...a) => { try { gate("kvr"); } catch (e) { return Promise.reject(e); } return kv.get(...a); },
     getWithMetadata: (...a) => { try { gate("kvr"); } catch (e) { return Promise.reject(e); } return kv.getWithMetadata(...a); },
@@ -2110,7 +2134,7 @@ async function nodeHandle(request, env, path) {
 /* ---------- handler ---------- */
 export default {
   // For tests only; not used by Cloudflare.
-  _test: { aiPaidUsed, AIP, listHash, SNAP, RD, USE, STOPS, overStop, aiGuess, aiReserve, AIG, readsToday, poolSnap, nodeTerm, NODE_BAD, rankPool, withSeeds, thinTerms, tagOf, voteStatements, tagWork, agreedVotes, poolList, findingStatements, gapFill, mapFill, aiLeft, gapTerm, cleanDeck, wildCount, catCap, properNames, mapItems, mapMessages, parseFactors, mapList, MAP_TABLE, cleanLog, logStatements, crowdCategories, closeness, cleanCode, listCodes, cleanHit, crowdHints, genericKind, readPayload, buildMessages, parseIdeas, poolRecord, poolStatements, signalStatements, ideaKey, network, reserve, windows, parsePhoto, photoMessages },
+  _test: { aiPaidUsed, AIP, overSoft, overHard, CORE_PATHS, listHash, SNAP, RD, USE, STOPS, overStop, aiGuess, aiReserve, AIG, readsToday, poolSnap, nodeTerm, NODE_BAD, rankPool, withSeeds, thinTerms, tagOf, voteStatements, tagWork, agreedVotes, poolList, findingStatements, gapFill, mapFill, aiLeft, gapTerm, cleanDeck, wildCount, catCap, properNames, mapItems, mapMessages, parseFactors, mapList, MAP_TABLE, cleanLog, logStatements, crowdCategories, closeness, cleanCode, listCodes, cleanHit, crowdHints, genericKind, readPayload, buildMessages, parseIdeas, poolRecord, poolStatements, signalStatements, ideaKey, network, reserve, windows, parsePhoto, photoMessages },
 
   async scheduled(event, env, ctx) {
     env = { ...env, DB: metered(env.DB), KV: meteredKV(env.KV, env) };
@@ -2131,14 +2155,16 @@ export default {
   async fetch(request, env, ctx) {
     env = { ...env, DB: metered(env.DB), KV: meteredKV(env.KV, env) };
     stopEnv = env;
-    USE.pend.reqs++;
+    // CORS preflights are left out of the request count (browsers cache them a day).
+    if (request.method !== "OPTIONS") USE.pend.reqs++;
     // Counts reach ai_use at most a minute after the request, after the answer has gone (a new isolate
     // first reads today's totals so the stops are known from its first request).
     const flush = () => { if (ctx && ctx.waitUntil) ctx.waitUntil(readsToday(env).catch(() => {})); };
     try {
       if (!RD.at || RD.day !== today()) await readsToday(env).catch(() => {});
-      const k = overStop(env);
-      if (k === "reqs" || k === "kvr" || k === "kvw") throw new Error("daily stop (" + k + ")");
+      // Past a hard stop everything answers busy; past a soft one only the optional routes do.
+      const k = overHard(env) || (CORE_PATHS.has(routeOf(request.url)) ? "" : overSoft(env));
+      if (k) throw new Error("daily stop (" + k + ")");
       const res = await handle(request, env, ctx);
       flush();
       return res;
