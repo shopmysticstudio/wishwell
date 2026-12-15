@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync, readdirSync } from "node:fs";
+import { createHash } from "node:crypto";
 const dir = process.argv[2] || new URL("..", import.meta.url).pathname.replace(/\/$/, "");
 const worker = (await import(dir + "/worker.js")).default;
 const T = worker._test;
@@ -116,6 +117,67 @@ assert.equal(get("aipaidday:" + day), 2 * g); assert.ok(get("aipaid:" + month) <
   assert.equal(count("idea_factors", "key = 'kite kit'"), 0, "made-up device ids can't agree with themselves");
   [s] = await vote("30.0.0.2", "deviceFAKE0000000001");
   assert.equal(count("idea_factors", "key = 'kite kit' AND model = 'phones'"), 1, "a second network agrees");
+}
+
+/* ---------- 8. Holiday Pass: devices and round counts in D1, all-or-nothing ---------- */
+{
+  const SALES = { "PASSKEY1-AAAA-BBBB-CCCC": "a@example.com", "PASSKEY2-AAAA-BBBB-CCCC": "b@example.com", "PASSKEY3-AAAA-BBBB-CCCC": "c@example.com", "PASSKEY4-AAAA-BBBB-CCCC": "d@example.com" };
+  globalThis.fetch = async (url, init) => { const k = new URLSearchParams(init.body).get("license_key"); return new Response(JSON.stringify(SALES[k] ? { success: true, purchase: { email: SALES[k] } } : { success: false })); };
+  const penv = { ...env, GUMROAD_PRODUCT_ID: "P", PASS_DAILY: "3", PASS_WEEKLY: "5", PASS_DEVICES: "3", AI_DAILY_STOP: "1000000", PASS_BAD_TRIES: "1000" };
+  const H = (key, devId) => ({ "x-pass-key": key, "x-pass-email": SALES[key], "x-device-id": devId });
+  const verify = (key, devId) => call("/verify", { license_key: key, email: SALES[key] }, { headers: { "x-device-id": devId }, e: penv });
+  const round = (key, devId, e = penv) => call("/", { n: 1 }, { origin: APP, ip: "40.0.0.1", headers: H(key, devId), e });
+  const sha = t => createHash("sha256").update(t).digest("hex");
+  const kid = key => sha("wishwell-license:" + key), dh = d => sha("wishwell-dev:" + d).slice(0, 24);
+  const D = i => ("devicePASSD1" + i + "0".repeat(20)).slice(0, 20);
+  // Devices: 3 per key; parallel new devices can't both take the last place.
+  assert.equal((await verify("PASSKEY1-AAAA-BBBB-CCCC", D(1)))[1].valid, true);
+  assert.equal((await verify("PASSKEY1-AAAA-BBBB-CCCC", D(2)))[1].valid, true);
+  const both = await Promise.all([verify("PASSKEY1-AAAA-BBBB-CCCC", D(3)), verify("PASSKEY1-AAAA-BBBB-CCCC", D(4))]);
+  assert.equal(both.filter(x => x[1].valid).length, 1, "only one of two new devices gets the 3rd place");
+  assert.equal(count("pass_devices", `key_hash = '${kid("PASSKEY1-AAAA-BBBB-CCCC")}'`), 3);
+  assert.equal((await verify("PASSKEY1-AAAA-BBBB-CCCC", D(1)))[1].valid, true, "a device on the list still works");
+  assert.deepEqual((await verify("PASSKEY1-AAAA-BBBB-CCCC", D(5)))[1], { valid: false, reason: "device_limit" });
+  assert.ok(!store.has("passdev:" + kid("PASSKEY1-AAAA-BBBB-CCCC")), "nothing written to KV");
+  // A key's KV list from before comes over once, on its first check.
+  store.set("passdev:" + kid("PASSKEY2-AAAA-BBBB-CCCC"), JSON.stringify([dh(D(6)), dh(D(7))]));
+  assert.equal((await verify("PASSKEY2-AAAA-BBBB-CCCC", D(8)))[1].valid, true);
+  assert.equal(count("pass_devices", `key_hash = '${kid("PASSKEY2-AAAA-BBBB-CCCC")}'`), 3, "2 from KV and the new one");
+  assert.equal((await verify("PASSKEY2-AAAA-BBBB-CCCC", D(6)))[1].valid, true, "an old KV device still works");
+  assert.equal((await verify("PASSKEY2-AAAA-BBBB-CCCC", D(9)))[1].reason, "device_limit");
+  // Before migration 0022 (no pass_devices table): the KV list, as before.
+  sql.exec("ALTER TABLE pass_devices RENAME TO pass_devices_x");
+  assert.equal((await verify("PASSKEY3-AAAA-BBBB-CCCC", D(10)))[1].valid, true);
+  assert.deepEqual(JSON.parse(store.get("passdev:" + kid("PASSKEY3-AAAA-BBBB-CCCC"))), [dh(D(10))]);
+  sql.exec("ALTER TABLE pass_devices_x RENAME TO pass_devices");
+  // Rounds: 3 a day, all-or-nothing even in a burst, and outside the everyone-together free cap.
+  const w = T.windows(5);
+  sql.exec(`INSERT OR REPLACE INTO ai_use (k, n, exp) VALUES ('gd:${w.day}', 100, 9999999999)`);
+  const burst = await Promise.all(Array.from({ length: 6 }, (_, i) => round("PASSKEY1-AAAA-BBBB-CCCC", D(1 + (i % 2)))));
+  assert.equal(burst.filter(x => x[0] === 200).length, 3, "burst: 3 a day");
+  const refused = burst.find(x => x[0] === 429); assert.equal(refused[1].error, "pass_daily_limit"); assert.equal(refused[1].reset, w.dayEnd);
+  assert.equal(get("passday:" + kid("PASSKEY1-AAAA-BBBB-CCCC").slice(0) + ":" + w.day), 3);
+  assert.equal(sql.prepare("SELECT n FROM ai_use WHERE k = ?").get("gd:" + w.day).n, 100, "pass rounds don't take free slots");
+  // A failed round is handed back.
+  const failEnv = { ...penv, AI: { async run() { throw new Error("boom"); } } };
+  [s] = await round("PASSKEY2-AAAA-BBBB-CCCC", D(6), failEnv); assert.equal(s, 429);
+  assert.equal(get("passday:" + kid("PASSKEY2-AAAA-BBBB-CCCC") + ":" + w.day), 0, "failed round handed back");
+  // The week's count KV had before the move is added once: 4 of 5 used, so one more round, then the week is full.
+  store.set("passweek:" + kid("PASSKEY2-AAAA-BBBB-CCCC") + ":" + w.week, "4");
+  let r2; [s, r2] = await round("PASSKEY2-AAAA-BBBB-CCCC", D(6));
+  assert.equal(s, 200); assert.equal(get("passweek:" + kid("PASSKEY2-AAAA-BBBB-CCCC") + ":" + w.week), 5);
+  [s, r2] = await round("PASSKEY2-AAAA-BBBB-CCCC", D(7)); assert.equal(s, 429); assert.equal(r2.error, "pass_weekly_limit");
+  // Pass rounds count against the day's paid AI slice: with the free part and today's slice used, no AI call.
+  sql.exec(`INSERT OR REPLACE INTO ai_use (k, n, exp) VALUES ('aiguard:${day}', 9000, 9999999999)`);
+  const tight = { ...penv, AI_DAILY_STOP: "9000", AI_PAID_MONTHLY: String(get("aipaid:" + month) + L * 10) };
+  const before = aiCalls;
+  [s, r2] = await round("PASSKEY4-AAAA-BBBB-CCCC", D(11), tight);
+  assert.equal(s, 429); assert.equal(r2.error, "ai_unavailable"); assert.equal(aiCalls, before);
+  assert.equal(get("passday:" + kid("PASSKEY4-AAAA-BBBB-CCCC") + ":" + w.day), 0, "the pass round is handed back");
+  const loose = { ...penv, AI_DAILY_STOP: "9000", AI_PAID_MONTHLY: "450000" };
+  const paidBefore = get("aipaidday:" + day);
+  [s] = await round("PASSKEY4-AAAA-BBBB-CCCC", D(11), loose); assert.equal(s, 200);
+  assert.ok(get("aipaidday:" + day) > paidBefore, "a pass round's AI is counted in today's paid slice");
 }
 
 console.log("launch tests passed");

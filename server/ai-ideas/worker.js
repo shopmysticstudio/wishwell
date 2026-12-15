@@ -670,19 +670,43 @@ async function tooManyTries(env, ip, add) {
   return n + (add ? 1 : 0) >= num(env.PASS_BAD_TRIES, 10);
 }
 
-// A key works on PASS_DEVICES devices. The list holds device fingerprints, not ids.
+// A key works on PASS_DEVICES devices. The list holds device fingerprints, not ids. In D1 (pass_devices,
+// migration 0022) since launch, so two new devices at once can't both take the last place; the KV list without
+// D1, before the migration, or while D1 can't answer (then a device added in D1 since the move may be missing).
 async function passDevice(env, lic, dev) {
   if (!/^[A-Za-z0-9_-]{16,64}$/.test(dev)) return false;
+  const id = lic.id.slice(4), h = (await sha("wishwell-dev:" + dev)).slice(0, 24), cap = num(env.PASS_DEVICES, 3);
+  if (env.DB) {
+    try { return await passDeviceD1(env, id, h, cap); } catch (e) {}
+  }
   if (!env.KV) return true;
-  const k = "passdev:" + lic.id.slice(4), h = (await sha("wishwell-dev:" + dev)).slice(0, 24);
+  const k = "passdev:" + id;
   let list = [];
   try { list = JSON.parse(await env.KV.get(k) || "[]"); } catch (e) {}
   if (!Array.isArray(list)) list = [];
   if (list.includes(h)) return true;
-  if (list.length >= num(env.PASS_DEVICES, 3)) return false;
+  if (list.length >= cap) return false;
   list.push(h);
   await env.KV.put(k, JSON.stringify(list)).catch(() => {});
   return true;
+}
+async function passDeviceD1(env, id, h, cap) {
+  const db = env.DB, day = today();
+  // Adds the device only while the key has fewer than cap; returns it when added.
+  const add = d => db.prepare("INSERT OR IGNORE INTO pass_devices (key_hash, device, added) SELECT ?1, ?2, ?3 WHERE (SELECT COUNT(*) FROM pass_devices WHERE key_hash = ?1) < ?4 RETURNING device").bind(id, d, day, cap);
+  const rows = ((await db.prepare("SELECT device FROM pass_devices WHERE key_hash = ?1").bind(id).all()).results || []).map(r => r.device);
+  if (rows.includes(h)) return true;
+  if (!rows.length && env.KV) {
+    // The key's first check since the move: bring its device list over from KV, once.
+    let old = [];
+    try { old = JSON.parse(await env.KV.get("passdev:" + id) || "[]"); } catch (e) {}
+    old = (Array.isArray(old) ? old : []).filter(x => /^[0-9a-f]{24}$/.test(x)).slice(0, cap);
+    for (const d of old) await add(d).first();
+    if (old.includes(h)) return true;
+  }
+  if (await add(h).first()) return true;
+  // Added meanwhile by a parallel request from the same device?
+  return !!await db.prepare("SELECT 1 AS x FROM pass_devices WHERE key_hash = ?1 AND device = ?2").bind(id, h).first();
 }
 
 const num = (v, d) => { const n = Number(v); return Number.isFinite(n) && n >= 0 ? n : d; };
@@ -2710,11 +2734,32 @@ async function handle(request, env, ctx) {
       const w = windows(num(env.TRIAL_DAY_START_HOUR_UTC, 5));
       const cap = num(env.PASS_DAILY, 25), capWk = num(env.PASS_WEEKLY, 100), id = lic.id.slice(4);
       const key = "passday:" + id + ":" + w.day, wkKey = "passweek:" + id + ":" + w.week;
-      const used = await kvNum(env, key), usedWk = await kvNum(env, wkKey);
-      if (usedWk >= capWk) return reply({ error: "pass_weekly_limit", reset: w.weekEnd }, 429, { "x-pass-left": "0" });
-      if (used >= cap) return reply({ error: "pass_daily_limit", reset: w.dayEnd }, 429, { "x-pass-left": "0" });
-      mode = "pass"; counterKeys = [[key, used, 172800], [wkKey, usedWk, 8 * 86400]];
-      left = ["x-pass-left", Math.min(cap - used, capWk - usedWk) - 1];
+      const weekly = () => reply({ error: "pass_weekly_limit", reset: w.weekEnd }, 429, { "x-pass-left": "0" });
+      const daily = () => reply({ error: "pass_daily_limit", reset: w.dayEnd }, 429, { "x-pass-left": "0" });
+      if (env.DB) {
+        /* Counted in D1 (ai_use, the same all-or-nothing reserve as free rounds) since launch, so a burst can't
+           slip past; handed back if the round fails. Pass rounds stay outside TRIAL_GLOBAL_DAILY, but their AI
+           counts toward the day's paid slice like any round. */
+        const counters = [[key, cap, 2 * 86400], [wkKey, capWk, 8 * 86400]];
+        const r = await reserve(env.DB, counters);
+        if (!r) { const u = await usedCounts(env.DB, [key, wkKey]); return u[1] >= capWk ? weekly() : u[0] >= cap ? daily() : reply({ error: "ai_busy", reset: w.dayEnd }, 429); }
+        // A window's first round since the move from KV: add what KV counted there before, once.
+        if (env.KV) for (const i of [0, 1]) {
+          if (r[i] !== 1) continue;
+          const old = await kvNum(env, counters[i][0]);
+          if (old > 0) { const row = await env.DB.prepare("UPDATE ai_use SET n = n + ?2 WHERE k = ?1 RETURNING n").bind(counters[i][0], old).first().catch(() => null); if (row) r[i] = Number(row.n); }
+        }
+        if (r[1] > capWk || r[0] > cap) { await unreserve(env.DB, [key, wkKey]); return r[1] > capWk ? weekly() : daily(); }
+        mode = "pass"; refund = () => unreserve(env.DB, [key, wkKey]);
+        left = ["x-pass-left", Math.min(cap - r[0], capWk - r[1])];
+      } else {
+        // Without D1: KV counts as before (read then written, so not atomic).
+        const used = await kvNum(env, key), usedWk = await kvNum(env, wkKey);
+        if (usedWk >= capWk) return weekly();
+        if (used >= cap) return daily();
+        mode = "pass"; counterKeys = [[key, used, 172800], [wkKey, usedWk, 8 * 86400]];
+        left = ["x-pass-left", Math.min(cap - used, capWk - usedWk) - 1];
+      }
     } else {
       const dev = String(request.headers.get("x-device-id") || "");
       const devOk = /^[A-Za-z0-9_-]{16,64}$/.test(dev);
