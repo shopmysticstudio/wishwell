@@ -2269,15 +2269,23 @@ async function handle(request, env, ctx) {
     }
     /* /log: anonymous rounds and what people did with each idea. Website and Android app.
        Its own per-network limit (the HITS limiter under a separate key); nothing about the
-       network is stored. */
+       network is stored. A call writes up to about 25 rows, so (launch fix, Dec 15) logging has its own
+       share of the day's D1 writes: past LOG_WRITES_SHARE (the day's writes, all of them, like
+       APP_TAG_WRITES_SHARE) it answers 202 and writes nothing, so the rest of D1_WRITES_STOP stays for AI
+       rounds' counters. One network may also log LOG_NET_DAILY calls a UTC day (ai_use lognet:, a hash). */
     if (path === "/log") {
-      const done = new Response(null, { status: 204, headers: cors });
+      const done = new Response(null, { status: 204, headers: cors }), skipped = () => new Response(null, { status: 202, headers: cors });
       if (!env.DB || String(env.ROUND_LOG || "on") === "off") return done;
       if (env.HITS && typeof env.HITS.limit === "function") {
         try { const { success } = await env.HITS.limit({ key: "log:" + network(ip) }); if (!success) return done; } catch (e) {}
       }
       const L = cleanLog(raw);
       if (!L) return done;
+      if (used("writes") >= num(env.LOG_WRITES_SHARE, 500000)) return skipped();
+      const netKey = "lognet:" + today() + ":" + (await sha("wishwell-net:" + network(ip))).slice(0, 32);
+      let room = true;
+      try { room = !!await reserve(env.DB, [[netKey, num(env.LOG_NET_DAILY, 300), 2 * 86400]]); } catch (e) {}
+      if (!room) return skipped();
       const { day, hour } = etNow(num(env.TRIAL_DAY_START_HOUR_UTC, 5));
       const go = () => runAll(env.DB, logStatements(env.DB, L, day, hour));
       later(go().catch(async () => { for (const t of LOG_TABLES) await env.DB.prepare(t).run(); for (const t of LOG_ALTERS) await env.DB.prepare(t).run().catch(() => {}); await go(); }));

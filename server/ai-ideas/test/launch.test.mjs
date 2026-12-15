@@ -1,0 +1,59 @@
+// Launch fixes (Dec 15, 2026): /log's own write share and per-network cap, the daily paid AI slice, gift map
+// voters from the app, Holiday Pass limits in D1, and the page counter's new events and utm source.
+// Run: node server/ai-ideas/test/launch.test.mjs   (Node 22 or newer)
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync, readdirSync } from "node:fs";
+const dir = process.argv[2] || new URL("..", import.meta.url).pathname.replace(/\/$/, "");
+const worker = (await import(dir + "/worker.js")).default;
+const T = worker._test;
+const sql = new DatabaseSync(":memory:");
+for (const f of readdirSync(dir + "/migrations").sort()) sql.exec(readFileSync(dir + "/migrations/" + f, "utf8"));
+sql.exec("CREATE TABLE IF NOT EXISTS ai_use (k TEXT PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0, exp INTEGER NOT NULL)");
+const named = args => { const o = {}; args.forEach((v, i) => o["?" + (i + 1)] = v); return o; };
+const prep = (q, a) => /\?\d/.test(q) ? [sql.prepare(q), [named(a)]] : [sql.prepare(q), a];
+const stmt = q => { const st = { q, args: [], bind(...a) { st.args = a; return st; },
+  async run() { const [p, a] = prep(q, st.args); const r = p.run(...a); return { meta: { rows_read: 1, rows_written: Number(r.changes) || 0, changes: Number(r.changes) || 0 } }; },
+  async all() { const [p, a] = prep(q, st.args); const r = p.all(...a); return { results: r, meta: { rows_read: r.length + 1 } }; },
+  async first() { const [p, a] = prep(q, st.args); return p.get(...a) ?? null; } }; return st; };
+const DB = { prepare: stmt, async batch(list) { const out = []; for (const s of list) out.push(await s.run()); return out; } };
+const store = new Map();
+const KV = { async get(k) { return store.get(k) ?? null }, async put(k, v) { store.set(k, v) }, async delete(k) { store.delete(k) } };
+let aiCalls = 0;
+const AI = { async run() { aiCalls++; return { response: JSON.stringify([{ title: "Cozy throw blanket " + aiCalls, category: "Room", lo: 20, hi: 40, why: "Warm nights in", search: "throw blanket" }]) }; } };
+const WEB = "https://shopmysticstudio.github.io", APP = "https://localhost";
+const env = { DB, KV, AI, BETA_ONLY: "false", BACKUP_MODEL: "off", ALLOWED_ORIGINS: WEB, APP_ORIGINS: APP, AI_PAID_MONTHLY: "0", TRIAL_DAILY: "6" };
+const call = async (path, body, { origin = WEB, ip = "1.2.3.4", headers = {}, e = env } = {}) => {
+  const later = [];
+  const r = await worker.fetch(new Request("https://w.example" + path, { method: "POST", body: JSON.stringify(body), headers: { Origin: origin, "content-type": "application/json", "CF-Connecting-IP": ip, ...headers } }), e, { waitUntil(p) { later.push(p); } });
+  await Promise.all(later);
+  return [r.status, r.status === 204 || r.status === 202 ? null : await r.json().catch(() => null), r];
+};
+const day = new Date().toISOString().slice(0, 10);
+const get = k => (sql.prepare("SELECT n FROM ai_use WHERE k = ?").get(k) || {}).n || 0;
+const count = (t, w = "1") => sql.prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE ${w}`).get().n;
+await T.readsToday(env, true);
+
+/* ---------- 3. /log: its own share of the day's D1 writes, and a cap per network ---------- */
+const lid = i => (i.toString(16) + "a".repeat(32)).slice(0, 32);
+const logBody = i => ({ lid: lid(i), r: 1, s: "web", src: "mixed", ctx: { fw: "me" }, ideas: Array.from({ length: 8 }, (_, p) => ({ p, t: "Idea number " + p, c: "Room", src: "ai" })) });
+let [s] = await call("/r", logBody(1));
+assert.equal(s, 204); assert.equal(count("rounds"), 1); assert.equal(count("round_ideas"), 8);
+// Past LOG_WRITES_SHARE of the day's writes: 202 and nothing written; AI counters are untouched.
+T.USE.total.writes = 500000;
+[s] = await call("/r", logBody(2)); assert.equal(s, 202); assert.equal(count("rounds"), 1, "nothing written past the log share");
+[s] = await call("/r", logBody(3), { e: { ...env, LOG_WRITES_SHARE: "600000" } }); assert.equal(s, 204, "a higher share lets it through");
+T.USE.total.writes = 0;
+// One network may log LOG_NET_DAILY calls a day; others are not affected.
+const capEnv = { ...env, LOG_NET_DAILY: "2" };
+[s] = await call("/r", logBody(4), { ip: "7.7.7.7", e: capEnv }); assert.equal(s, 204);
+[s] = await call("/r", logBody(5), { ip: "7.7.7.7", e: capEnv }); assert.equal(s, 204);
+[s] = await call("/r", logBody(6), { ip: "7.7.7.7", e: capEnv }); assert.equal(s, 202, "third call from the network is skipped");
+assert.equal(count("rounds", `list_id = '${lid(6)}'`), 0);
+[s] = await call("/r", logBody(7), { ip: "8.8.8.8", e: capEnv }); assert.equal(s, 204, "another network still logs");
+assert.ok(!sql.prepare("SELECT k FROM ai_use WHERE k LIKE 'lognet:%'").all().some(r => /7\.7\.7\.7/.test(r.k)), "only a hash of the network");
+// Junk bodies don't use the network's allowance.
+[s] = await call("/r", { lid: "nope" }, { ip: "9.9.9.9", e: capEnv }); assert.equal(s, 204);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM ai_use WHERE k LIKE 'lognet:%'").get().n, 3);
+
+console.log("launch tests passed");

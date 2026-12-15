@@ -110,6 +110,9 @@ APP_TAG_MAX = "30"
 APP_TAG_WRITES_SHARE = "200000"
 APP_TAG_REQS_SHARE = "75000"
 APP_TAG_IDLE_WAIT = "21600"
+# The round log (/log, about 25 D1 rows a call) stops for the day (202, nothing written) once the day's D1
+# writes pass this, leaving the rest of D1_WRITES_STOP for AI rounds. One network may also log 300 calls a day.
+LOG_WRITES_SHARE = "500000"
 # Leftover-AI gap filling (see [triggers]): "off" turns it off. Neurons kept back for live rounds, about
 # what one word costs, most words a night, and how many phones must report a word first.
 GAP_FILL = "on"
