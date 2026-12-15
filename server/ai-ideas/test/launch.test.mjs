@@ -106,4 +106,16 @@ assert.equal(get("aipaidday:" + day), 2 * g); assert.ok(get("aipaid:" + month) <
   st = await T.shownStats(env.DB); assert.equal(st.proven["bubble machine"], 0.5, "kept in 2 of 4 lists");
 }
 
+/* ---------- 7. Gift map votes from the app: the voter is the network, whatever device ids come ---------- */
+{
+  sql.exec(`INSERT INTO ideas (key, title, category, lo_sum, hi_sum, shown, kept, top, cut, first_day, last_day) VALUES ('kite kit', 'Kite kit', 'Outdoors', 20, 40, 1, 0, 0, 0, '${day}', '${day}')`);
+  const f = { age: [0, 1, 1], hands: 3, social: 2, lasting: 2, outdoor: 4, skill: 1, ints: ["Outdoors"] };
+  const vote = (ip, devId) => call("/tagvotes", { votes: [{ k: "kite kit", i: ["Outdoors"], f }] }, { origin: APP, ip, headers: { "x-device-id": devId } });
+  for (const d of ["deviceFAKE0000000001", "deviceFAKE0000000002", "deviceFAKE0000000003"]) { [s] = await vote("30.0.0.1", d); assert.equal(s, 204); }
+  assert.equal(count("map_votes", "key = 'kite kit'"), 1, "one network, one voter");
+  assert.equal(count("idea_factors", "key = 'kite kit'"), 0, "made-up device ids can't agree with themselves");
+  [s] = await vote("30.0.0.2", "deviceFAKE0000000001");
+  assert.equal(count("idea_factors", "key = 'kite kit' AND model = 'phones'"), 1, "a second network agrees");
+}
+
 console.log("launch tests passed");

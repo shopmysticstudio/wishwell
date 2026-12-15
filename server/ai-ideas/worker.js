@@ -1931,8 +1931,8 @@ const VOTE_TABLES = ["CREATE TABLE IF NOT EXISTS tag_voters (key TEXT NOT NULL, 
   "CREATE TABLE IF NOT EXISTS map_votes (key TEXT NOT NULL, voter TEXT NOT NULL, f TEXT NOT NULL, day TEXT NOT NULL, PRIMARY KEY (key, voter))"];
 /* Gift map scores from browsers (Nov 30, Leo: "make 2 agree"). A browser that helps fits its own text model to the
    ideas the AI already placed on the map, checks itself on ideas it held back, and only then sends map scores for
-   ideas that have none. A score is saved once MAP_AGREE different browsers (a device, or a network when no device
-   id comes) agree: the same ages, and every factor within one step. Saved scores are the average of the agreeing
+   ideas that have none. A score is saved once MAP_AGREE different browsers (a network on the public site and the
+   Android app; a device, or a network when no device id comes, with the beta code) agree: the same ages, and every factor within one step. Saved scores are the average of the agreeing
    votes, marked model "phones", and the nightly AI job skips them. */
 const MAP_AGREE = 2;
 function cleanMapVote(f) {
@@ -2458,7 +2458,9 @@ async function handle(request, env, ctx) {
       }
       const st = voteStatements(env.DB, { votes: fresh }, most);
       if (st.length) await runAll(env.DB, st);
-      await mapVotes(env.DB, { votes }, await voterId(network(ip), appOrigin ? request.headers.get("x-device-id") : ""), most);
+      // The voter is the network alone, from the app as from the website (launch fix, Dec 15): a device id is
+      // the caller's own word, so made-up ids must not make one network count as several browsers.
+      await mapVotes(env.DB, { votes }, await voterId(network(ip), ""), most);
       return new Response(null, { status: 204, headers: cors });
     }
 
