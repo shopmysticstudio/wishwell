@@ -10,6 +10,7 @@
    coupons:          the Magic Coupons tab without the other shopping tools.
    unwrap:           the gift that unwraps when the app opens.
    keyEntry:         show the Holiday Pass key and email box even while the Buy button is still Coming soon.
+   shortLinks:       share links as #l- (shorter, base64url) instead of #list- (hex). Both kinds always open.
    See PAYMENTS.md for the full steps. */
 window.WISHWELL_CONFIG = {
   aiUrl: "https://wishwell-ai-ideas.shopmysticstudio.workers.dev",
@@ -23,5 +24,6 @@ window.WISHWELL_CONFIG = {
   shopTools: false,
   coupons: true,
   unwrap: true,
-  keyEntry: true
+  keyEntry: true,
+  shortLinks: true
 };
