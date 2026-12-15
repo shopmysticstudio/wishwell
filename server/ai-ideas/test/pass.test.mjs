@@ -6,7 +6,9 @@ const worker = (await import(dir + "/worker.js")).default;
 const store = new Map();
 const KV = { async get(k) { return store.get(k) ?? null }, async put(k, v) { store.set(k, v) } };
 const AI = { async run() { return { response: JSON.stringify([{ title: "Cozy throw blanket " + Math.random(), category: "Room", lo: 20, hi: 40, why: "Warm nights in", search: "throw blanket" }]) } } };
-const SALES = { "GOODKEY1-AAAA-BBBB-CCCC": { email: "Buyer@Example.com" }, "REFUNDED-AAAA-BBBB-CCCC": { email: "r@example.com", refunded: true } };
+const DAY = 86400000, iso = ms => new Date(ms).toISOString();
+const SALES = { "GOODKEY1-AAAA-BBBB-CCCC": { email: "Buyer@Example.com", at: iso(Date.now() - 300 * DAY) }, "REFUNDED-AAAA-BBBB-CCCC": { email: "r@example.com", refunded: true },
+  "OLDKEY11-AAAA-BBBB-CCCC": { email: "old@example.com", at: iso(Date.now() - 366 * DAY) }, "NOTIME11-AAAA-BBBB-CCCC": { email: "nt@example.com" } };
 let gumroadCalls = 0;
 globalThis.fetch = async (url, init) => {
   gumroadCalls++;
@@ -14,7 +16,7 @@ globalThis.fetch = async (url, init) => {
   const b = new URLSearchParams(init.body);
   assert.equal(b.get("product_id"), "PRODUCT-ID");
   const s = SALES[b.get("license_key")];
-  return new Response(JSON.stringify(s ? { success: true, uses: 1, purchase: { email: s.email, refunded: !!s.refunded, chargebacked: false, disputed: false } } : { success: false, message: "That license does not exist" }));
+  return new Response(JSON.stringify(s ? { success: true, uses: 1, purchase: { email: s.email, refunded: !!s.refunded, chargebacked: false, disputed: false, ...(s.at ? { sale_timestamp: s.at } : {}) } } : { success: false, message: "That license does not exist" }));
 };
 const env = { AI, KV, AI_GUARD: "off", BETA_ONLY: "false", BACKUP_MODEL: "off", GUMROAD_PRODUCT_ID: "PRODUCT-ID", PASS_DAILY: "3", PASS_WEEKLY: "5", PASS_DEVICES: "3", PASS_BAD_TRIES: "4",
   ALLOWED_ORIGINS: "https://shopmysticstudio.github.io" };
@@ -58,6 +60,13 @@ for (const k of store.keys()) if (k.startsWith("passweek:")) store.set(k, "5");
 for (const k of store.keys()) if (k.startsWith("passday:")) store.set(k, "0");
 r = await round("GOODKEY1-AAAA-BBBB-CCCC", "buyer@example.com", D(1), "6.6.6.6");
 assert.equal(r.status, 429); assert.equal((await r.json()).error, "pass_weekly_limit");
+// 12 months: a key bought over 365 days ago is expired (on /verify, from the cache, and on a round), with no wrong try counted;
+// 300 days old still works; no purchase time never expires.
+assert.deepEqual(await verify("OLDKEY11-AAAA-BBBB-CCCC", "old@example.com", D(7), "7.7.7.7"), [200, { valid: false, reason: "expired" }]);
+r = await round("OLDKEY11-AAAA-BBBB-CCCC", "old@example.com", D(7), "7.7.7.7");
+assert.equal(r.status, 402); assert.deepEqual(await r.json(), { error: "pass_invalid", why: "expired" });
+for (let i = 0; i < 5; i++) assert.equal((await verify("OLDKEY11-AAAA-BBBB-CCCC", "old@example.com", D(7), "7.7.7.7"))[1].reason, "expired", "expired is not a wrong try");
+assert.equal((await verify("NOTIME11-AAAA-BBBB-CCCC", "nt@example.com", D(8), "8.8.8.8"))[1].valid, true);
 // Nothing readable is stored: no key, email or device id.
 const dump = [...store.entries()].flat().join(" ");
 assert.ok(!/GOODKEY|buyer|example\.com|devicePASS/i.test(dump), dump);

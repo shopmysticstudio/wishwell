@@ -55,7 +55,7 @@
                  the public site). Then 429 {"error":"pass_daily_limit"|"pass_weekly_limit"}. A key
                  works on PASS_DEVICES devices (x-device-id); another gets 403
                  {"error":"pass_device_limit"}. A refunded, unknown or wrong-email key gets 402
-                 {"error":"pass_invalid"}. Wrong tries count per network per day (PASS_BAD_TRIES).
+                 {"error":"pass_invalid"}; a key past PASS_DAYS (365) from purchase gets {"error":"pass_invalid","why":"expired"}. Wrong tries count per network per day (PASS_BAD_TRIES).
      Bonus       when a device's free or beta-code rounds are used up, a bonus round from /reward
                  is spent instead. It still takes a TRIAL_GLOBAL_DAILY slot (past it: ai_busy). The
                  x-bonus-left header says how many are left.
@@ -644,7 +644,11 @@ async function checkProduct(key, email, env, countUse, productId, cachePrefix) {
   if (!countUse && env.KV) {
     const c = await env.KV.get(ck, { cacheTtl: 300 }).catch(() => null);
     if (c === "0") return { valid: false, reason: "not_found", id };
-    if (c && c.startsWith("1:")) return c.slice(2) === eh ? { valid: true, id } : { valid: false, reason: "not_found", id };
+    if (c && c.startsWith("1:")) {
+      const [buyerC, boughtC] = c.slice(2).split(":");
+      if (buyerC !== eh) return { valid: false, reason: "not_found", id };
+      return passExpired(env, Number(boughtC)) ? { valid: false, reason: "expired", id } : { valid: true, id };
+    }
   }
   let data;
   try {
@@ -655,10 +659,18 @@ async function checkProduct(key, email, env, countUse, productId, cachePrefix) {
   const p = (data && data.purchase) || {};
   const sold = !!(data && data.success && !p.refunded && !p.chargebacked && !p.disputed);
   const buyer = sold ? await sha("wishwell-email:" + normEmail(p.email)) : "";
-  if (env.KV) await env.KV.put(ck, sold ? "1:" + buyer : "0", { expirationTtl: sold ? 21600 : 600 }).catch(() => {});
-  const valid = sold && !!p.email && buyer === eh;
+  const bought = Date.parse(p.sale_timestamp || p.created_at || "") || 0;
+  if (env.KV) await env.KV.put(ck, sold ? "1:" + buyer + ":" + bought : "0", { expirationTtl: sold ? 21600 : 600 }).catch(() => {});
+  const match = sold && !!p.email && buyer === eh;
   // A wrong email reads the same as an unknown key, so the answer gives nothing away.
-  return { valid, reason: valid ? "" : (data && data.success && !sold ? "refunded" : "not_found"), id };
+  if (match && passExpired(env, bought)) return { valid: false, reason: "expired", id };
+  return { valid: match, reason: match ? "" : (data && data.success && !sold ? "refunded" : "not_found"), id };
+}
+// A key works for PASS_DAYS days (default 365, Leo Dec 15, 2026) from its purchase. An unknown purchase time
+// (older cache entries, or Gumroad not saying) never expires a key.
+function passExpired(env, boughtMs) {
+  const days = num(env.PASS_DAYS, 365);
+  return days > 0 && boughtMs > 0 && Date.now() - boughtMs > days * 86400000;
 }
 
 // Wrong key or email tries, per network per day. Returns true once the network is over the cap.
@@ -2729,7 +2741,7 @@ async function handle(request, env, ctx) {
         if (!lic.valid) {
           if (lic.reason === "gumroad_unreachable" || lic.reason === "not_set_up") return reply({ granted: false, reason: "pass_check_failed" }, 429);
           if (lic.reason === "not_found" || lic.reason === "refunded") await tooManyTries(env, ip, true);
-          return reply({ granted: false, reason: "pass_invalid" }, 402);
+          return reply({ granted: false, reason: "pass_invalid", why: lic.reason === "expired" ? "expired" : undefined }, 402);
         }
         if (!await passDevice(env, lic, dev)) return reply({ granted: false, reason: "pass_device_limit" }, 403);
       }
@@ -2797,7 +2809,7 @@ async function handle(request, env, ctx) {
       if (!lic.valid) {
         if (lic.reason === "gumroad_unreachable" || lic.reason === "not_set_up") return reply({ error: "pass_check_failed" }, 429);
         if (lic.reason === "not_found" || lic.reason === "refunded") await tooManyTries(env, ip, true);
-        return reply({ error: "pass_invalid" }, 402);
+        return reply(lic.reason === "expired" ? { error: "pass_invalid", why: "expired" } : { error: "pass_invalid" }, 402);
       }
       if (!await passDevice(env, lic, String(request.headers.get("x-device-id") || ""))) return reply({ error: "pass_device_limit" }, 403);
       const w = windows(num(env.TRIAL_DAY_START_HOUR_UTC, 5));
