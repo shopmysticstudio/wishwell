@@ -1008,7 +1008,8 @@ let LOGOK="";try{LOGOK=localStorage.getItem("wishwell-share-ok")||""}catch(e){}
 const setLogOk=v=>{LOGOK=v;try{localStorage.setItem("wishwell-share-ok",v)}catch(e){}};
 let LOG_URL=LOG_BASE&&LOGOK!=="no"?LOG_BASE:"";
 function logOptIn(){setLogOk("yes");LOG_URL=LOG_BASE;setTimeout(()=>fvLand(),0);try{window.wishwellCountStart&&window.wishwellCountStart()}catch(e){}shareSwSync()}
-function logOptOut(){setLogOk("no");LOG_URL="";try{window.wishwellCountStop&&window.wishwellCountStop()}catch(e){}shareSwSync()}
+/* Opting out also turns off "Help improve Wishwell on this device" (help.js checks this key before each batch). */
+function logOptOut(){setLogOk("no");LOG_URL="";try{window.wishwellCountStop&&window.wishwellCountStop()}catch(e){}try{localStorage.setItem("wishwell-help-tag","off")}catch(e){}const h=$("#wwHelp");if(h)h.checked=false;shareSwSync()}
 function shareSwSync(){const c=$("#shareSw");if(c)c.checked=!!LOG_URL}
 const LOG_SURF=/\/beta\//.test(location.pathname)?"beta":"web";
 const newLid=()=>{const a=new Uint8Array(16);crypto.getRandomValues(a);return [...a].map(x=>x.toString(16).padStart(2,"0")).join("")};
@@ -2215,7 +2216,7 @@ if("serviceWorker" in navigator&&location.protocol==="https:")navigator.serviceW
 window.__WWH={get S(){return S},AI_ON,CFG,INTS};
 }
 </script>
-<script src="help.js?v=3" defer></script>
+<script src="help.js?v=4" defer></script>
 <script src="../count.js?v=5" defer></script>
 </body>
 </html>

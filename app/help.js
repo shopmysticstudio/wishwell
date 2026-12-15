@@ -169,6 +169,7 @@ async function help() {
   busy = true;
   let go = false;
   try {
+    if (!helpOn()) return;
     const r = await post("/tagwork", { n: 12 });
     if (!r.ok) return later(r.status === 429 ? 60 : 3600);
     const d = await r.json(), items = (d.items || []).slice(0, 12);
@@ -191,6 +192,8 @@ async function help() {
       if (f) f.ints = ints;
       votes.push(f ? { k: it.k, i: ints, f } : { k: it.k, i: ints });
     }
+    // Turned off (here or by No thanks / the sharing switch) while this batch ran: send nothing.
+    if (!helpOn()) return;
     if (votes.length) await post("/tagvotes", { votes }).catch(() => {});
     go = true;
   } catch (e) { later(3600); }
