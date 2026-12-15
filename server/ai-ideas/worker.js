@@ -1298,7 +1298,7 @@ const STOPS = { reads: ["D1_READS_STOP", 300e6], writes: ["D1_WRITES_STOP", 8000
    the Workers Paid amounts: 31 x 300,000 requests is 9.3M of 10M, 31 x 300,000 KV reads is 9.3M of 10M and
    31 x 30,000 KV writes is 930,000 of 1M. */
 const HARD = { kvr: "KV_READS_HARD_STOP", kvw: "KV_WRITES_HARD_STOP", reqs: "REQUESTS_HARD_STOP" };
-const CORE_PATHS = new Set(["/", "/verify", "/rank", "/list", "/pool", "/step", "/hit", "/log"]);
+const CORE_PATHS = new Set(["/", "/verify", "/rank", "/list", "/pool", "/step", "/hit", "/log", "/waitlist"]);
 // A request's route, with the short names (/r, /v, /f) read as the long ones.
 const routeOf = url => { const p = new URL(url).pathname.replace(/\/+$/, "") || "/"; return p === "/r" ? "/log" : p === "/v" ? "/hit" : p === "/f" ? "/step" : p; };
 const USE = { pend: { writes: 0, kvr: 0, kvw: 0, reqs: 0 }, total: { writes: 0, kvr: 0, kvw: 0, reqs: 0 } };
