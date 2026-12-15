@@ -180,4 +180,37 @@ assert.equal(get("aipaidday:" + day), 2 * g); assert.ok(get("aipaid:" + month) <
   assert.ok(get("aipaidday:" + day) > paidBefore, "a pass round's AI is counted in today's paid slice");
 }
 
+/* ---------- 9 and 10. The nightly job: a night_log row per step, idea_counts only when every count worked, pruning ---------- */
+{
+  const now = Math.floor(Date.now() / 1000), old = now - 41 * 86400;
+  sql.exec(`INSERT INTO swipes (id, deck, exp) VALUES ('${"1".repeat(24)}', '[]', ${now - 10}), ('${"2".repeat(24)}', '[]', ${now + 86400})`);
+  const keep = ["use:2026-10-01:ideas:x", "calls:2026-10-01:ideas:x", "fail:2026-10-01:ideas:x", "err:2026-10-01:ideas:x:4006", "aiguard:2026-10-01", "aipaid:2026-10",
+    "aipaidday:2026-10-01", "reads:2026-10-01", "reqs:2026-10-01", "gd:20000", "dry:20000", "rg:20000", "rl:3:abc", "bonus:abc", "node:ideas:2026-10-01", "zz:unknown",
+    "dd:20001:recent"];
+  const gone = ["dd:20000:abc", "dw:2800:abc", "nd:20000:abc", "nw:2800:abc", "dev:free:abc", "net:free:abc", "rd:20000:abc", "passday:abc:20000", "passweek:abc:2800", "lognet:2026-10-01:abc"];
+  for (const k of [...keep, ...gone]) sql.prepare("INSERT OR REPLACE INTO ai_use (k, n, exp) VALUES (?, 1, ?)").run(k, k === "dd:20001:recent" ? now - 39 * 86400 : old);
+  const night = { ...env, GAP_FILL: "off", MAP_SCORE: "off" };
+  await T.nightly(night);
+  const notes = sql.prepare("SELECT step, ok, detail FROM night_log").all().map(r => ({ ...r }));
+  assert.deepEqual(notes.map(r => r.step + ":" + r.ok), ["gapFill:1", "mapFill:1", "logCounts:1", "prune:1", "meter:1"], JSON.stringify(notes));
+  assert.deepEqual(JSON.parse(notes.find(r => r.step === "prune").detail), { swipes: 1, counters: gone.length });
+  assert.equal(count("swipes"), 1, "the live swipe link stays");
+  for (const k of keep) assert.ok(sql.prepare("SELECT 1 FROM ai_use WHERE k = ?").get(k), "kept " + k);
+  for (const k of gone) assert.ok(!sql.prepare("SELECT 1 FROM ai_use WHERE k = ?").get(k), "pruned " + k);
+  assert.equal(count("idea_counts", `day = '${day}'`), 1);
+  // A count that fails leaves the day's row alone and is logged as failed.
+  sql.exec(`UPDATE idea_counts SET pool = 12345 WHERE day = '${day}'`);
+  sql.exec("ALTER TABLE gap_ideas RENAME TO gap_ideas_x");
+  await T.nightly(night);
+  sql.exec("ALTER TABLE gap_ideas_x RENAME TO gap_ideas");
+  assert.equal(sql.prepare(`SELECT pool FROM idea_counts WHERE day = '${day}'`).get().pool, 12345, "no row written from a failed count");
+  assert.equal(sql.prepare("SELECT ok FROM night_log WHERE step = 'logCounts' ORDER BY rowid DESC LIMIT 1").get().ok, 0);
+  // A night past a daily stop writes a "run" row and nothing else runs.
+  T.USE.total.reqs = 1e9;
+  await worker.scheduled({}, { ...night, REQUESTS_STOP: "10" }, { waitUntil() {} });
+  T.USE.total.reqs = 0;
+  const last = sql.prepare("SELECT step, ok, detail FROM night_log ORDER BY rowid DESC LIMIT 1").get();
+  assert.equal(last.step, "run"); assert.equal(last.ok, 0); assert.match(last.detail, /reqs/);
+}
+
 console.log("launch tests passed");

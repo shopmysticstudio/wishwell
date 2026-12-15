@@ -1823,13 +1823,15 @@ const SEED_ROWS = [
   ["Illustrated world history book", "Books", 25, 50, "Books", "13+", "m"]
 ];
 // Idea list size for the day (UTC), in idea_counts (migration 0020), after the nightly jobs have added theirs.
+// If any count fails, the day's row is left as it was (a failed count would read as 0) and the error is thrown.
 async function logCounts(env) {
   if (!env.DB) return;
-  const one = async q => { const r = await env.DB.prepare(q).first().catch(() => null); return Number(r && r.n) || 0; };
+  const one = async q => { const r = await env.DB.prepare(q).first(); const n = Number(r && r.n); if (!Number.isFinite(n)) throw new Error("no count: " + q); return n; };
   const pool = await one("SELECT COUNT(*) AS n FROM ideas"), gap = await one("SELECT COUNT(*) AS n FROM gap_ideas");
   const mapped = await one("SELECT COUNT(*) AS n FROM idea_factors"), seed = SEED_ROWS.length;
   await env.DB.prepare("INSERT OR REPLACE INTO idea_counts (day, pool, gap, seed, total, mapped, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")
     .bind(today(), pool, gap, seed, pool + gap + seed, mapped, new Date().toISOString()).run();
+  return { pool, gap, seed, mapped };
 }
 const SEED_AGES = { "13+": ["teen", "young", "adult", "mid", "older"], "18+": ["young", "adult", "mid", "older"] };
 const SEEDS = SEED_ROWS.map(([t, c, lo, hi, ints, ages, m]) => ({ k: ideaKey(t), t, c, lo, hi, shown: 0, kept: 0, top: 0, cut: 0, ints: [],
@@ -2190,22 +2192,62 @@ async function nodeHandle(request, env, path) {
   return out({ error: "not_found" }, 404);
 }
 
+/* ---------- the nightly job (cron) ----------
+   Each step's result or error goes into night_log (migration 0022), one row a step, written to D1 directly so even
+   a night skipped past a daily stop leaves a row. Without the table only the note is lost. */
+async function nightNote(env, step, ok, detail) {
+  const db = env.DB && (env.DB.__db || env.DB);
+  if (!db) return;
+  const text = typeof detail === "string" ? detail : detail == null ? "" : JSON.stringify(detail);
+  await db.prepare("INSERT INTO night_log (day, step, ok, detail, at) VALUES (?1, ?2, ?3, ?4, ?5)")
+    .bind(today(), step, ok ? 1 : 0, String(text).slice(0, 300), new Date().toISOString()).run().catch(() => {});
+}
+async function nightly(env) {
+  const step = async (name, f) => {
+    try { const r = await f(); await nightNote(env, name, true, r); return { ok: true, r }; }
+    catch (e) { const err = String(e && e.message || e).slice(0, 200); await nightNote(env, name, false, err); return { ok: false, err }; }
+  };
+  // The nightly jobs, then a fresh pool snapshot with what they added.
+  // gapFill's outcome is also kept for a day under gap:last (data review fix 13: it had never added an idea).
+  const g = await step("gapFill", () => gapFill(env));
+  if (env.KV) await env.KV.put("gap:last", JSON.stringify({ at: new Date().toISOString(), ...(g.ok ? g.r : { error: g.err }) }), { expirationTtl: 172800 }).catch(() => {});
+  await step("mapFill", () => mapFill(env));
+  if (snapOn(env)) await step("snapRefresh", async () => { const t0 = Date.now(), d = await snapRefresh(env, true); if (!d || SNAP.built < t0) throw new Error("snapshot not rebuilt"); return { pool: d.pool.length }; });
+  await step("logCounts", () => logCounts(env));
+  await step("prune", () => prune(env));
+  await step("meter", () => readsToday(env, true));
+}
+// Nightly pruning (launch fix, Dec 15): only rows that are clearly spent, at most PRUNE_MAX a table a night.
+// - swipes past their 14-day expiry (their likes and passes are already added up in swipe_votes);
+// - ai_use counters that only ever limited rounds or calls, 40 days after they expired (an expired counter
+//   already counts as 0): PRUNE_PREFIXES. Usage and spend history (use:, calls:, fail:, err:, aiguard:,
+//   aipaid:, aipaidday:), the daily meter (reads:, writes:, kvr:, kvw:, reqs:), the everyone-together counts
+//   (gd:, dry:, rg:), rewards (rl:, bonus:), node: and anything else are never deleted here.
+const PRUNE_PREFIXES = ["dd:", "dw:", "nd:", "nw:", "dev:", "net:", "rd:", "passday:", "passweek:", "lognet:"];
+async function prune(env) {
+  if (!env.DB) return { off: true };
+  const now = Math.floor(Date.now() / 1000), max = num(env.PRUNE_MAX, 5000), out = {};
+  const changed = r => Number(r && ((r.meta && r.meta.changes) ?? r.changes)) || 0;
+  out.swipes = changed(await env.DB.prepare("DELETE FROM swipes WHERE rowid IN (SELECT rowid FROM swipes WHERE exp < ?1 LIMIT ?2)").bind(now, max).run());
+  // Each prefix as a key range (k >= "dd:" AND k < "dd;"), so the primary key index is used.
+  const ranges = PRUNE_PREFIXES.map((_, i) => `(k >= ?${2 * i + 3} AND k < ?${2 * i + 4})`).join(" OR ");
+  const binds = PRUNE_PREFIXES.flatMap(p => [p, p.slice(0, -1) + ";"]);
+  out.counters = changed(await env.DB.prepare(`DELETE FROM ai_use WHERE rowid IN (SELECT rowid FROM ai_use WHERE (${ranges}) AND exp < ?1 LIMIT ?2)`).bind(now - 40 * 86400, max, ...binds).run());
+  return out;
+}
+
 /* ---------- handler ---------- */
 export default {
   // For tests only; not used by Cloudflare.
-  _test: { badTitle, shownStats, aiPaidUsed, AIP, daysLeft, overSoft, overHard, CORE_PATHS, listHash, SNAP, RD, USE, STOPS, overStop, aiGuess, aiReserve, AIG, readsToday, poolSnap, nodeTerm, NODE_BAD, rankPool, withSeeds, thinTerms, tagOf, voteStatements, tagWork, agreedVotes, poolList, findingStatements, gapFill, mapFill, aiLeft, gapTerm, cleanDeck, wildCount, catCap, properNames, mapItems, mapMessages, parseFactors, mapList, MAP_TABLE, cleanLog, logStatements, crowdCategories, closeness, cleanCode, listCodes, cleanHit, crowdHints, genericKind, readPayload, buildMessages, parseIdeas, poolRecord, poolStatements, signalStatements, ideaKey, network, reserve, windows, parsePhoto, photoMessages },
+  _test: { nightly, prune, logCounts, PRUNE_PREFIXES, badTitle, shownStats, aiPaidUsed, AIP, daysLeft, overSoft, overHard, CORE_PATHS, listHash, SNAP, RD, USE, STOPS, overStop, aiGuess, aiReserve, AIG, readsToday, poolSnap, nodeTerm, NODE_BAD, rankPool, withSeeds, thinTerms, tagOf, voteStatements, tagWork, agreedVotes, poolList, findingStatements, gapFill, mapFill, aiLeft, gapTerm, cleanDeck, wildCount, catCap, properNames, mapItems, mapMessages, parseFactors, mapList, MAP_TABLE, cleanLog, logStatements, crowdCategories, closeness, cleanCode, listCodes, cleanHit, crowdHints, genericKind, readPayload, buildMessages, parseIdeas, poolRecord, poolStatements, signalStatements, ideaKey, network, reserve, windows, parsePhoto, photoMessages },
 
   async scheduled(event, env, ctx) {
     env = { ...env, DB: metered(env.DB), KV: meteredKV(env.KV, env) };
     stopEnv = env;
     await readsToday(env, true).catch(() => {});
-    if (overStop(env)) return;
-    // The nightly jobs, then a fresh pool snapshot with what they added.
-    // gapFill's outcome is kept for a day under gap:last (data review fix 13: it had never added an idea).
-    const keep = r => env.KV && env.KV.put("gap:last", JSON.stringify({ at: new Date().toISOString(), ...r }), { expirationTtl: 172800 }).catch(() => {});
-    ctx.waitUntil(gapFill(env).then(keep, e => keep({ error: String(e && e.message || e).slice(0, 200) })).then(() => mapFill(env)).catch(() => {})
-      .then(() => snapOn(env) ? snapRefresh(env, true) : null).catch(() => {}).then(() => logCounts(env)).catch(() => {})
-      .then(() => readsToday(env, true)).catch(() => {}));
+    const k = overStop(env);
+    if (k) { await nightNote(env, "run", false, "skipped: past the " + k + " stop"); return; }
+    ctx.waitUntil(nightly(env));
   },
 
   // Every request: D1 reads are metered (see readsToday), and anything that still throws (D1 over its
