@@ -2173,7 +2173,8 @@ if(COUP){
 function unwrapIntro(){
   const ov=$("#unwrap");if(!ov)return;
   let seen=false;try{seen=sessionStorage.getItem("ww-unwrapped")==="1"}catch(e){}
-  if(seen||!CFG.unwrap){ov.remove();return}
+  // A shared list in the link skips the gift, so family lands right on the list.
+  if(seen||!CFG.unwrap||readHash()){ov.remove();return}
   ov.hidden=false;document.body.style.overflow="hidden";
   let done=false;
   const close=()=>{if(done)return;done=true;try{sessionStorage.setItem("ww-unwrapped","1")}catch(e){}ov.classList.add("gone");document.body.style.overflow="";setTimeout(()=>ov.remove(),480)};
