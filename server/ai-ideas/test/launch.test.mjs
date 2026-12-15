@@ -56,4 +56,30 @@ assert.ok(!sql.prepare("SELECT k FROM ai_use WHERE k LIKE 'lognet:%'").all().som
 [s] = await call("/r", { lid: "nope" }, { ip: "9.9.9.9", e: capEnv }); assert.equal(s, 204);
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM ai_use WHERE k LIKE 'lognet:%'").get().n, 3);
 
+/* ---------- 4. Per-network free rounds (TRIAL_NET_DAILY 8 in wrangler.toml) and the daily paid AI slice ---------- */
+const toml = readFileSync(dir + "/wrangler.toml", "utf8");
+const tv = name => (toml.match(new RegExp("^" + name + ' = "([^"]*)"', "m")) || [])[1];
+assert.equal(tv("TRIAL_NET_DAILY"), "8"); assert.equal(tv("AI_PAID_MONTHLY"), "450000"); assert.equal(tv("TRIAL_GLOBAL_DAILY"), "100");
+const netEnv = { ...env, TRIAL_NET_DAILY: tv("TRIAL_NET_DAILY"), AI_DAILY_STOP: "1000000" };
+const dev = i => ("deviceNET" + i + "x".repeat(20)).slice(0, 20);
+for (let i = 0; i < 8; i++) { [s] = await call("/", { n: 1 }, { ip: "20.0.0.1", headers: { "x-device-id": dev(i) }, e: netEnv }); assert.equal(s, 200, "round " + i); }
+let b;
+[s, b] = await call("/", { n: 1 }, { ip: "20.0.0.1", headers: { "x-device-id": dev(9) }, e: netEnv });
+assert.equal(s, 402); assert.equal(b.limit, "day", "the 9th free round on one network is refused");
+// Paid AI: once the free part is used, a day may spend only its slice of what is left of the month's pot.
+const month = day.slice(0, 7), L = T.daysLeft(day);
+sql.exec(`INSERT OR REPLACE INTO ai_use (k, n, exp) VALUES ('aiguard:${day}', 9000, 9999999999), ('aipaid:${month}', 0, 9999999999), ('aipaidday:${day}', 0, 9999999999)`);
+T.AIG.seeded = false; T.AIP.seeded = false;
+const payEnv = { ...env, AI_PAID_MONTHLY: "450000" };
+[s] = await call("/", { n: 1 }, { ip: "21.0.0.1", headers: { "x-device-id": dev(20) }, e: payEnv });
+assert.equal(s, 200); const g = get("aipaidday:" + day); assert.ok(g > 50 && g === get("aipaid:" + month), "one round's guess " + g);
+// A pot that leaves room for 2.5 rounds today.
+sql.exec(`UPDATE ai_use SET n = 0 WHERE k IN ('aipaid:${month}', 'aipaidday:${day}')`);
+const slice = { ...env, AI_PAID_MONTHLY: String(Math.floor(L * 2.5 * g)) };
+for (let i = 0; i < 2; i++) { [s] = await call("/", { n: 1 }, { ip: "21.0.0.2", headers: { "x-device-id": dev(21 + i) }, e: slice }); assert.equal(s, 200, "paid round " + i); }
+const before = aiCalls;
+[s, b] = await call("/", { n: 1 }, { ip: "21.0.0.2", headers: { "x-device-id": dev(23) }, e: slice });
+assert.equal(s, 429); assert.equal(b.error, "ai_unavailable", "past today's slice"); assert.equal(aiCalls, before, "no AI call");
+assert.equal(get("aipaidday:" + day), 2 * g); assert.ok(get("aipaid:" + month) <= Math.floor(L * 2.5 * g));
+
 console.log("launch tests passed");

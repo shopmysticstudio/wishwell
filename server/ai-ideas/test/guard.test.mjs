@@ -62,9 +62,22 @@ assert.equal(await T.aiReserve(penv, 100, false), false, "nightly and map jobs s
 assert.equal(await T.aiReserve(penv, 100, true), false, "the pot starts from the month's guessed overflow (1,695 > 1,000)");
 assert.equal(get("aipaid:" + month), 1695);
 sql.exec(`UPDATE ai_use SET n = 0 WHERE k = 'aipaid:${month}'`);
-assert.equal(await T.aiReserve(penv, 600, true), "paid");
-assert.equal(await T.aiReserve(penv, 600, true), false, "never past the month's pot");
-assert.equal(get("aipaid:" + month), 600);
+// Today's slice is the pot left at the start of the day over the days left in the month (today included).
+const L = T.daysLeft(day);
+assert.equal(T.daysLeft("2026-12-15"), 17); assert.equal(T.daysLeft("2026-12-31"), 1); assert.equal(T.daysLeft("2028-02-01"), 29);
+const slEnv = { ...env, AI_PAID_MONTHLY: String(600 * L + 300) };   // a slice between 600 and 1,200
+assert.equal(await T.aiReserve(slEnv, 600, true), "paid");
+assert.equal(await T.aiReserve(slEnv, 600, true), false, "never past today's slice");
+assert.equal(get("aipaid:" + month), 600); assert.equal(get("aipaidday:" + day), 600, "today's paid guesses");
+// The month's pot stays the hard ceiling: with the slice wide open, never past the pot.
+sql.exec(`UPDATE ai_use SET n = 0 WHERE k = 'aipaidday:${day}'`); sql.exec(`UPDATE ai_use SET n = 0 WHERE k = 'aipaid:${month}'`);
+assert.equal(await T.aiReserve(penv, 600, true), L === 1 ? "paid" : false, "a 1,000 pot spread over " + L + " days");
+sql.exec(`UPDATE ai_use SET n = 600 WHERE k = 'aipaid:${month}'`); sql.exec(`UPDATE ai_use SET n = 600 WHERE k = 'aipaidday:${day}'`);
+// Earlier days' spending shrinks today's slice: 600 * L + 300 with 600 used before today leaves (600 * L - 300) / L.
+sql.exec(`UPDATE ai_use SET n = 0 WHERE k = 'aipaidday:${day}'`);
+assert.equal(await T.aiReserve(slEnv, 600, true), false, "600 spent on earlier days leaves less than 600 today");
+assert.equal(await T.aiReserve(slEnv, 500, true), L >= 3 ? "paid" : false, "500 fits ((600 * L - 300) / L >= 500 for L >= 3)");
+sql.exec(`UPDATE ai_use SET n = 600 WHERE k = 'aipaid:${month}'`); sql.exec(`UPDATE ai_use SET n = 600 WHERE k = 'aipaidday:${day}'`);
 assert.equal(await T.aiReserve({ ...penv, AI_PAID_MONTHLY: "0" }, 10, true), false, "0 turns paid AI off");
 [s, b] = await worker.fetch(new Request("https://w.example/", { method: "POST", body: JSON.stringify({ n: 5, ints: ["Reading"], age: "adult" }), headers: { Origin: "https://shopmysticstudio.github.io", "content-type": "application/json", "CF-Connecting-IP": "1.2.3.4", "x-beta-code": "TESTCODE12", "x-device-id": "deviceGUARD000000001" } }), { ...env, AI_PAID_MONTHLY: "90000" }, { waitUntil() {} }).then(async r => [r.status, await r.json()]);
 assert.equal(s, 200, "a round runs on paid AI " + JSON.stringify(b).slice(0, 200)); assert.ok(get("aipaid:" + month) > 600);

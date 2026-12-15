@@ -27,9 +27,9 @@ BETA_ONLY = "false"
 TRIAL_DAILY = "6"
 TRIAL_WEEKLY = "0"
 TRIAL_DAY_START_HOUR_UTC = "5"
-# Per-network caps, off. If one network abuses the free rounds, set these to numbers
-# (for example "6" and "30") to cap that network's free rounds a day and a week.
-TRIAL_NET_DAILY = "off"
+# Per-network caps: free rounds a day and a week for all devices on one network (IPv4 address or IPv6 /64)
+# together. "off" turns one off. The daily one is on at 8 since launch (Dec 15, 2026).
+TRIAL_NET_DAILY = "8"
 TRIAL_NET_WEEKLY = "off"
 # Free and beta-code rounds for everyone together, a day. Past this the site shows starter ideas
 # until tomorrow. Raised from 40 on Dec 1, 2026 with Leo's $5 a month paid AI: the guard counts about
@@ -99,6 +99,8 @@ AI_DAILY_STOP = "9000"
 # Past that, live rounds and photos (never the nightly jobs or gift map scoring) may use paid Workers AI
 # until the UTC month's guessed paid neurons would pass this. Leo's limit is $5 a month (raised from $1 on
 # Dec 1, 2026): 450000 neurons at $0.011 per 1,000 is $4.95, and the guess runs high. "0" turns paid AI off.
+# A UTC day may use at most what is left of the month's pot divided by the days left (that day included), so
+# the pot lasts the whole month; Holiday Pass rounds count toward that daily slice too.
 AI_PAID_MONTHLY = "450000"
 # "Help improve Wishwell" from the Android app (no beta code or device id). "off" closes it. Up to APP_TAG_MAX
 # ideas a call and no daily cap per phone (the TAGAPP limiter below caps calls a minute per network). All
