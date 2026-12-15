@@ -270,7 +270,7 @@ footer{max-width:1100px;margin:0 auto;padding:10px max(5vw,16px) 30px;font-size:
 .btn[data-go=rank],#photoBtn{--b:var(--c-orange);--s:#8a2e08}
 #famBtn,#copyBtn,#groupBtn{--b:var(--c-blue);--s:#16438a}
 #groupBtn[aria-pressed=true]{--b:var(--navy);--s:#11142b}
-#qBack,#famBack,#closePlans,#cmpClose,#copyClose,.reportBtn{--b:var(--navy);--s:#11142b}
+#qBack,#famBack,#closePlans,#cmpClose,#copyClose{--b:var(--navy);--s:#11142b}
 .btn[data-ca=ok]{--b:var(--c-green);--s:#0f5c2c}
 .cstore .links a.btn:nth-child(4n+1){--b:var(--c-blue);--s:#16438a}
 .cstore .links a.btn:nth-child(4n+2){--b:var(--c-purple);--s:#4a24a3}
@@ -301,7 +301,7 @@ footer{max-width:1100px;margin:0 auto;padding:10px max(5vw,16px) 30px;font-size:
 <body>
 <header class="top">
   <img class="logo" src="img/mark.png" alt="Wishwell logo: someone fishing gifts out of a glowing well" width="68" height="68">
-  <div class="brand"><h1>Wishwell</h1><div class="slogan">Want it, list it, get it.</div><div class="sub">Test draft by Wishwell</div></div>
+  <div class="brand"><h1>Wishwell</h1><div class="slogan">Want it, list it, get it.</div></div>
   <button class="plans" id="openPlans" type="button">Plans</button>
 </header>
 <nav class="tabs" id="tabs" role="tablist" aria-label="Steps">
@@ -360,7 +360,6 @@ footer{max-width:1100px;margin:0 auto;padding:10px max(5vw,16px) 30px;font-size:
   <p class="small" id="shareSwLine" hidden><label><input type="checkbox" id="shareSw"> Share anonymous picks to help improve Wishwell</label> <span class="muted">No name, email or anything that identifies you.</span></p>
   <p class="small muted" id="bfLine" hidden><button class="btn quiet" type="button" id="bfAgain">Share my past picks</button> Helps train Wishwell to suggest better gifts. It's anonymous: only the ideas you saw and what you did with them, plus your quiz answers. Tapping it also turns sharing on.</p>
   <p class="note">The share link opens your list for family, where they can buy and mark things as already bought. Paste it in a text or family chat.</p>
-  <div class="note"><strong>Testing this?</strong> When you're done, copy your test report and send it back to whoever sent you Wishwell. It has counts only, none of your list.<div class="row" style="margin-top:10px"><button class="btn reportBtn" type="button">Copy my test report</button></div></div>
 </section>
 
 <section class="view" id="v-coupons" hidden>
@@ -387,11 +386,11 @@ footer{max-width:1100px;margin:0 auto;padding:10px max(5vw,16px) 30px;font-size:
 
 <section class="view" id="v-family" hidden>
   <div class="sheet fam" id="famSheet"></div>
-  <p class="note" id="famNote">Marking something as bought is saved on this phone in this draft. At launch, other gift givers will see it too, and the list owner never will, so surprises stay surprises.</p>
+  <p class="note" id="famNote">Marking something as bought is saved on this device only. Other gift givers won't see your marks, and neither will the list owner.</p>
   <div class="row" style="max-width:640px"><button class="btn primary" type="button" id="makeOwn">Make your own Wishwell list</button><button class="btn" type="button" id="famBack" hidden>Back to my list</button></div>
 </section>
 </main>
-<footer id="foot">Test draft. No accounts and no payments. Your lists save in this browser only. Prices are rough estimates, not live prices. Buy links are plain store searches for now; at launch they'd be paid links that may earn Wishwell a small commission at no extra cost to you.</footer>
+<footer id="foot">No accounts and no payments. Your lists save in this browser only. Prices are rough estimates, not live prices. Buy links are plain store searches.</footer>
 
 <div class="modal" id="plans" hidden role="dialog" aria-modal="true" aria-labelledby="plansT">
   <div class="box">
@@ -402,10 +401,8 @@ footer{max-width:1100px;margin:0 auto;padding:10px max(5vw,16px) 30px;font-size:
       <div class="tier best" data-t="holiday"><h3>Holiday Pass</h3><div class="amt">$4.99</div><div class="small muted">one time, this season</div><ul><li id="perkAi">25 AI rounds a day</li><li>Draw names for groups of any size</li><li>No subscription</li></ul><button class="btn pay" type="button" data-pay="holiday">Coming soon</button></div>
       <div class="tier" data-t="exchange"><h3>Exchange Pass</h3><div class="amt">$2.99</div><div class="small muted">per group, one time</div><ul><li>Groups of 5 or more</li><li>Everyone's list in one place</li><li>Reminders before the swap</li></ul><button class="btn pay" type="button" data-pay="exchange">Coming soon</button></div>
     </div>
-    <p class="later">Later, in 2027: Plus at $19.99 a year and Family at $34.99 a year. <button class="btn pay" type="button" data-pay="plus" style="min-height:40px;padding:4px 10px;margin-left:4px">I'd want Plus</button></p>
     <div class="note" id="passBox" hidden></div>
-    <p class="small muted" id="payNote">The passes are coming soon. Tap Coming soon on any pass you'd want, and it goes in your test report.</p>
-    <div class="row"><button class="btn reportBtn" type="button">Copy my test report</button></div>
+    <p class="small muted" id="payNote">The passes are coming soon.</p>
     <p class="note">How Free stays free: at launch, buy links may earn Wishwell a small commission from the store. The price you pay stays the same.</p>
   </div>
 </div>
@@ -1792,7 +1789,7 @@ function renderGroup(){
   const r=$("#gResult");
   if(!S.g.pairs.length){r.innerHTML="";return}
   const gn=S.g.name.trim()||"the gift exchange";
-  r.innerHTML=`<h3 style="margin:22px 0 4px;font-size:22px">Names are drawn</h3><p class="small muted">Hand the phone around, or copy each person's message. The organizer can see everything in this draft; at launch everyone gets a private link.</p>`+
+  r.innerHTML=`<h3 style="margin:22px 0 4px;font-size:22px">Names are drawn</h3><p class="small muted">Hand the phone around and tap Reveal, or copy each person's message and send it to them. The pairs are saved on this device only, so anyone using it can see them.</p>`+
     S.g.pairs.map(([a,b],i)=>`<div class="reveal"><div><strong>${esc(a)}</strong><div class="small muted" id="rv${i}">Tap reveal to see who ${esc(a)} drew</div></div><div class="row"><button type="button" class="btn" data-rv="${i}">Reveal</button><button type="button" class="btn" data-cp="${i}">Copy message</button></div></div>`).join("")+
     `<p class="small muted">Group: ${esc(gn)} · Limit $${esc(S.g.limit)}</p>`;
 }
@@ -1829,7 +1826,7 @@ $("#openPlans").addEventListener("click",()=>openPlans());
 $("#closePlans").addEventListener("click",closePlans);
 $("#plans").addEventListener("click",e=>{if(e.target.id==="plans")closePlans()});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"){if(!$("#plans").hidden)closePlans();$("#copyM").hidden=true}});
-$("#plans").addEventListener("click",e=>{const b=e.target.closest("[data-pay]");if(!b)return;fv("pass");S.m.pay[b.dataset.pay]=1;save();if(b.tagName==="A")return;b.textContent="Noted, thanks";$("#payNote").textContent=PAY?"Thanks! The Exchange Pass is coming soon. Your tap is in your test report.":"Thanks! The passes are coming soon. Your tap is in your test report.";});
+$("#plans").addEventListener("click",e=>{const b=e.target.closest("[data-pay]");if(!b)return;fv("pass");S.m.pay[b.dataset.pay]=1;save();if(b.tagName==="A")return;b.textContent="Noted, thanks";$("#payNote").textContent=PAY?"Thanks! The Exchange Pass is coming soon.":"Thanks! The passes are coming soon.";});
 
 /* Holiday Pass checkout and license key. The key box asks for the key and the email it was bought with. */
 const normEmail=e=>String(e||"").trim().toLowerCase();
@@ -1885,21 +1882,6 @@ if(PAY){
   const f=$("#foot");f.textContent=f.textContent.replace("No accounts and no payments.","No accounts. The Holiday Pass is paid through Gumroad.");
 }
 
-/* tester report: counts only, no list contents */
-function report(){
-  const m=S.m;
-  return ["Wishwell test report",
-  `Taste quiz finished ${m.quizDone} time(s)`,
-  `Ideas seen ${m.ideas}, circled ${m.circled}, cut ${m.cut}, already have ${m.have||0}, AI rounds ${m.ai}`,
-  `Items on my list ${S.kept.length}`,
-  `Share link copied ${m.linkCopies}, text copied ${m.textCopies}, family preview ${m.previews}`,
-  `Buy taps ${m.buy} (on shared lists ${m.famBuy})`,
-  `Shared lists opened here ${m.famOpens}, marked bought ${m.claims}, Make your own taps ${m.makeOwn}`,
-  `Group draws ${m.draws}, biggest group ${m.biggest}`,
-  `Would pay for the Holiday Pass: ${m.pay.holiday?"yes (tapped Coming soon)":"not answered"}`,
-  ...(m.pay.exchange||m.pay.plus?[`Also tapped: ${[m.pay.exchange&&"Exchange Pass",m.pay.plus&&"Plus"].filter(Boolean).join(", ")}`]:[])].join("\n");
-}
-document.addEventListener("click",e=>{if(e.target.closest(".reportBtn"))copy(report(),"Report copied. Send it back, thanks!")});
 
 /* render */
 const ringSvg=`<svg class="ring" viewBox="0 0 74 74" aria-hidden="true"><path d="M14 18 C 26 2, 60 4, 69 26 C 76 46, 62 70, 36 70 C 12 70, 2 52, 5 34 C 7 24, 12 18, 22 12"/></svg>`;
