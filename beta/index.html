@@ -450,7 +450,7 @@ document.getElementById("gateForm").addEventListener("submit",async e=>{
     <p class="muted" id="plansWhy"></p>
     <div class="tiers">
       <div class="tier" data-t="free"><h3>Free</h3><div class="amt">$0</div><ul><li>Taste quiz, lists, ranking and share links</li><li id="perkFreeAi">Free AI rounds to try</li><li>Group exchange for up to 4 people</li></ul></div>
-      <div class="tier best" data-t="holiday"><h3>Holiday Pass</h3><div class="amt">$4.99</div><div class="small muted">one time, this season</div><ul><li id="perkAi">25 AI rounds a day</li><li>Draw names for groups of any size</li><li>No subscription</li></ul><button class="btn pay" type="button" data-pay="holiday">Coming soon</button></div>
+      <div class="tier best" data-t="holiday"><h3>Holiday Pass</h3><div class="amt">$4.99</div><div class="small muted">one time, works for 12 months</div><ul><li id="perkAi">25 AI rounds a day</li><li>Draw names for groups of any size</li><li>No subscription</li></ul><button class="btn pay" type="button" data-pay="holiday">Coming soon</button></div>
       <div class="tier" data-t="exchange"><h3>Exchange Pass</h3><div class="amt">$2.99</div><div class="small muted">per group, one time</div><ul><li>Groups of 5 or more</li><li>Everyone's list in one place</li><li>Reminders before the swap</li></ul><button class="btn pay" type="button" data-pay="exchange">Coming soon</button></div>
     </div>
     <p class="later">Later, in 2027: Plus at $19.99 a year and Family at $34.99 a year. <button class="btn pay" type="button" data-pay="plus" style="min-height:40px;padding:4px 10px;margin-left:4px">I'd want Plus</button></p>
@@ -1652,7 +1652,7 @@ async function getIdeas(){
       else if(c==="pass_weekly_limit"){note="You've used this week's 100 AI rounds. More on Monday! These are starter ideas."}
       else if(c==="pass_device_limit"){note="Your Holiday Pass key is already on 3 devices, so these are starter ideas here."}
       else if(c==="too_many_tries"){note="Too many wrong key tries from this network today. Try again tomorrow. These are starter ideas."}
-      else if(c==="pass_invalid"){PASS=null;try{localStorage.removeItem("wishwell-beta-pass")}catch(x){}note=`Your Holiday Pass key didn't check out (it may have been refunded), so these are starter ideas. ${passBtn}`}
+      else if(c==="pass_invalid"){PASS=null;try{localStorage.removeItem("wishwell-beta-pass")}catch(x){}note=(e&&e.why==="expired")?`Your Holiday Pass key's 12 months are up, so these are starter ideas. ${passBtn}`:`Your Holiday Pass key didn't check out (it may have been refunded), so these are starter ideas. ${passBtn}`}
       else msg.innerHTML=`<p class="note err">AI ideas didn't load${c==="rate_limited"?" (too many asks, try again in a minute)":c==="slow"?" (the AI was too slow just now)":c==="ai_busy"?" (free AI ideas are full for today, more tomorrow)":""}. Showing starter ideas instead.</p>`;
       if(c==="not_granted")sample=null}
     await thinkShow(tm,got?S.items.filter(i=>i.round===S.round&&i.src==="AI pick"):[]);
@@ -1891,6 +1891,7 @@ async function unlock(){
     m.textContent=r.reason==="device_limit"?"This key is already on 3 devices, so it can't be added here."
       :r.reason==="too_many_tries"?"Too many wrong tries from this network today. Try again tomorrow."
       :r.reason==="refunded"?"This pass was refunded, so the key doesn't work anymore."
+      :r.reason==="expired"?"This key's 12 months are up, so it doesn't work anymore."
       :r.reason==="busy"||r.reason==="not_set_up"?"Couldn't check the key right now. Try again in a minute."
       :"That key and email don't match a Holiday Pass. Check both against your receipt.";
   }catch(e){m.textContent="Couldn't check the key right now. Check your connection and try again in a minute."}
@@ -2250,7 +2251,7 @@ if(CFG.aiUrl){sample={json:async(_p,o)=>{
   finally{clearTimeout(tm)}
   const pl=r.headers.get("x-pass-left");
   if(pl!=null)S.aiLeft={k:"pass",n:+pl};else trialHdr(r);
-  if(!r.ok){const d=await r.json().catch(()=>({}));const e=new Error("AI service "+r.status);e.code=d.error||(r.status===429?"rate_limited":"error");e.limit=d.limit;e.reset=d.reset;throw e}
+  if(!r.ok){const d=await r.json().catch(()=>({}));const e=new Error("AI service "+r.status);e.code=d.error||(r.status===429?"rate_limited":"error");e.limit=d.limit;e.reset=d.reset;e.why=d.why;throw e}
   return r.json()}}}
 setAi();
 if("serviceWorker" in navigator&&location.protocol==="https:")navigator.serviceWorker.register("sw.js").catch(()=>{});

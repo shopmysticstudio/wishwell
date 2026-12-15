@@ -1,6 +1,6 @@
 /* Wishwell service worker: keeps the app working offline.
    Bump VERSION whenever you change any file so phones pick up the update. */
-const VERSION = "wishwell-beta-v75";
+const VERSION = "wishwell-beta-v76";
 // "./" is left out: it is the same page as index.html, and offline pages are served from "index.html".
 const FILES = ["index.html", "config.js", "manifest.webmanifest", "img/mark.png",
   "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-192.png", "icons/icon-maskable-512.png",
