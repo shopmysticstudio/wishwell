@@ -10,3 +10,9 @@ CREATE TABLE IF NOT EXISTS pass_devices (key_hash TEXT NOT NULL, device TEXT NOT
 -- error (cut to 300 characters). A night skipped past a daily stop still writes a "run" row.
 CREATE TABLE IF NOT EXISTS night_log (day TEXT NOT NULL, step TEXT NOT NULL, ok INTEGER NOT NULL, detail TEXT NOT NULL DEFAULT '', at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS night_log_day ON night_log (day);
+
+-- Idea sorting votes (the Worker made these on every /tagwork and /tagvotes call; now once per isolate, and here).
+CREATE TABLE IF NOT EXISTS tag_voters (key TEXT NOT NULL, net TEXT NOT NULL, PRIMARY KEY (key, net));
+CREATE TABLE IF NOT EXISTS tag_votes (key TEXT NOT NULL, value TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (key, value));
+CREATE TABLE IF NOT EXISTS tag_subs (key TEXT PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS tag_voters_net ON tag_voters (net);

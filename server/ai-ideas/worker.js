@@ -711,8 +711,8 @@ async function passDeviceD1(env, id, h, cap) {
 
 const num = (v, d) => { const n = Number(v); return Number.isFinite(n) && n >= 0 ? n : d; };
 const today = () => new Date().toISOString().slice(0, 10);
-// Day in US Eastern, the same as the free rounds (starts at 5 AM UTC).
-const statsDay = env => new Date(Date.now() - num(env.TRIAL_DAY_START_HOUR_UTC, 5) * 3600000).toISOString().slice(0, 10);
+// Day in US Eastern, the same as the free rounds and etNow (daylight saving time included when the start hour is 5).
+const statsDay = env => { const h = num(env.TRIAL_DAY_START_HOUR_UTC, 5); return h === 5 ? etNow(h).day : new Date(Date.now() - h * 3600000).toISOString().slice(0, 10); };
 /* AI usage log: every Workers AI call adds what it used (Cloudflare's "neurons", from the reply's usage)
    to daily totals in ai_use, by UTC day (the day Cloudflare's free 10,000 resets on), job and model:
      use:<day>:<job>:<model>    neurons used      calls:<day>:<job>:<model>  calls made
@@ -1002,13 +1002,26 @@ async function usedCounts(db, keys) {
   }
   return out;
 }
-// Day and week windows for the public site's free rounds. A day starts at startHour UTC
-// (5 = midnight US Eastern standard time); a week starts on Monday at that hour.
-// Returns window ids and when each ends (unix seconds).
+// Day and week windows for the public site's free rounds. A day starts at midnight US Eastern when startHour is 5
+// (the default), following daylight saving time like etNow (4 AM UTC in summer); any other startHour is that
+// hour UTC all year. A week starts on Monday. Returns window ids and when each ends (unix seconds).
+let ET_FMT = null;
+// Hours US Eastern is behind UTC at a moment: 5 in standard time, 4 in daylight saving time.
+function etOffset(ms) {
+  try {
+    ET_FMT = ET_FMT || new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    const p = Object.fromEntries(ET_FMT.formatToParts(new Date(ms)).map(x => [x.type, x.value]));
+    const h = Math.round((Math.floor(ms / 60000) * 60000 - Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute)) / 3600000);
+    return h === 4 || h === 5 ? h : 5;
+  } catch (e) { return 5; }
+}
 function windows(startHour, nowMs) {
-  const off = startHour * 3600, t = Math.floor((nowMs ?? Date.now()) / 1000) - off;
+  const now = nowMs ?? Date.now(), at = ms => startHour === 5 ? etOffset(ms) : startHour;
+  const off = at(now) * 3600, t = Math.floor(now / 1000) - off;
   const d = Math.floor(t / 86400), wk = Math.floor((d + 3) / 7);   // day 0 (Jan 1 1970) was a Thursday
-  return { day: d, week: wk, dayEnd: (d + 1) * 86400 + off, weekEnd: ((wk + 1) * 7 - 3) * 86400 + off };
+  // When a day starts, in UTC: its midnight, with the offset that holds then (a clock change is at 2 AM, never at midnight).
+  const start = day => day * 86400 + at((day * 86400 + off) * 1000) * 3600;
+  return { day: d, week: wk, dayEnd: start(d + 1), weekEnd: start((wk + 1) * 7 - 3) };
 }
 async function unreserve(db, keys) {
   for (const k of keys) await db.prepare("UPDATE ai_use SET n = n - 1 WHERE k = ?1 AND n > 0").bind(k).run().catch(() => {});
@@ -1959,6 +1972,13 @@ const VOTE_TABLES = ["CREATE TABLE IF NOT EXISTS tag_voters (key TEXT NOT NULL, 
   "CREATE TABLE IF NOT EXISTS tag_subs (key TEXT PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0)",
   "CREATE INDEX IF NOT EXISTS tag_voters_net ON tag_voters (net)",
   "CREATE TABLE IF NOT EXISTS map_votes (key TEXT NOT NULL, voter TEXT NOT NULL, f TEXT NOT NULL, day TEXT NOT NULL, PRIMARY KEY (key, voter))"];
+// Made once per isolate (also in migration 0022), not on every call.
+let voteReady = false;
+async function voteTables(db) {
+  if (voteReady) return;
+  await runAll(db, VOTE_TABLES.map(q => db.prepare(q)));
+  voteReady = true;
+}
 /* Gift map scores from browsers (Nov 30, Leo: "make 2 agree"). A browser that helps fits its own text model to the
    ideas the AI already placed on the map, checks itself on ideas it held back, and only then sends map scores for
    ideas that have none. A score is saved once MAP_AGREE different browsers (a network on the public site and the
@@ -2008,7 +2028,7 @@ async function agreedVotes(db) {
   return out;
 }
 async function tagWork(db, snap, max = 12, net = "") {
-  await runAll(db, VOTE_TABLES.map(q => db.prepare(q)));
+  await voteTables(db);
   if (snap) {
     // From the snapshot: shown ideas with no gift map scores or hand tags, checked against D1 by key.
     const cand = snap.pool.filter(p => !p.gap && !p.seed && !(snap.f || {})[p.k] && !TAGS[p.k]);
@@ -2517,7 +2537,7 @@ async function handle(request, env, ctx) {
       }
       const votes = (Array.isArray(raw && raw.votes) ? raw.votes : []).slice(0, most);
       if (!votes.length) return new Response(null, { status: 204, headers: cors });
-      await runAll(env.DB, VOTE_TABLES.map(q => env.DB.prepare(q)));
+      await voteTables(env.DB);
       // Only ideas this network hasn't voted on before.
       const fresh = [];
       for (const v of votes) {
@@ -2552,9 +2572,12 @@ async function handle(request, env, ctx) {
       const v = (Array.isArray(raw.v) ? raw.v : []).slice(0, deck.length).map(x => x === 1 ? 1 : x === 0 ? 0 : -1);
       if (v.filter(x => x >= 0).length < 3) return reply({ error: "too_few" }, 400);
       const day = today();
-      const st = [env.DB.prepare("UPDATE swipes SET votes = ?2 WHERE id = ?1 AND votes = ''").bind(id, JSON.stringify(v))];
+      // Claim the deck first: of two swipes sent at once only the one that saved its votes adds to the totals.
+      const up = await env.DB.prepare("UPDATE swipes SET votes = ?2 WHERE id = ?1 AND votes = ''").bind(id, JSON.stringify(v)).run();
+      if (!(Number(up && ((up.meta && up.meta.changes) ?? up.changes)) > 0)) return reply({ ok: true, already: true }, 200);
+      const st = [];
       v.forEach((x, i) => { if (x < 0) return; st.push(env.DB.prepare("INSERT INTO swipe_votes (key, title, likes, passes, last_day) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(key) DO UPDATE SET likes = likes + ?3, passes = passes + ?4, last_day = ?5").bind(ideaKey(deck[i].t), deck[i].t, x, 1 - x, day)); });
-      await runAll(env.DB, st);
+      if (st.length) await runAll(env.DB, st);
       return reply({ ok: true }, 200);
     }
 
@@ -2615,7 +2638,7 @@ async function handle(request, env, ctx) {
         if (env.HITS && typeof env.HITS.limit === "function") {
           try { const { success } = await env.HITS.limit({ key: "tagv:" + network(ip) }); if (!success) return reply({ error: "rate_limited" }, 429); } catch (e) {}
         }
-        await runAll(env.DB, VOTE_TABLES.map(q => env.DB.prepare(q)));
+        await voteTables(env.DB);
         // A network's tag vote on an idea counts once ever, as on the public site (Dec 2).
         const net = (await sha("wishwell-net:" + network(ip))).slice(0, 20), fresh = [];
         for (const v of (Array.isArray(raw && raw.votes) ? raw.votes : []).slice(0, 12)) {
@@ -2951,10 +2974,6 @@ async function handle(request, env, ctx) {
       }
       dg.ms2 = Date.now() - t0;
     }
-
-    // Temporary timing notes (no user data), only when a diag table exists.
-    if (env.DB && !dry) later(Promise.resolve().then(() => env.DB.prepare("INSERT INTO diag (at, model, ms1, ms2, info1, info2, n) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .bind(new Date().toISOString(), dg.model, dg.ms1, dg.ms2, dg.info1, dg.info2, ideas.length).run()));
 
     if (!ideas.length && refund) await refund();
     if (!ideas.length) return reply({ error: "no_usable_ideas", detail: describe(out), dropped: ideas.dropped }, 429);

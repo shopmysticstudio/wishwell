@@ -213,4 +213,19 @@ assert.equal(get("aipaidday:" + day), 2 * g); assert.ok(get("aipaid:" + month) <
   assert.equal(last.step, "run"); assert.equal(last.ok, 0); assert.match(last.detail, /reqs/);
 }
 
+/* ---------- 12. Small fixes: swipe votes count once in a race, vote tables made once per isolate, no diag insert ---------- */
+{
+  const id = "3".repeat(24), deck = Array.from({ length: 5 }, (_, i) => ({ t: "Swipe idea " + i, c: "Room" }));
+  sql.prepare("INSERT INTO swipes (id, deck, exp) VALUES (?, ?, ?)").run(id, JSON.stringify(deck), Math.floor(Date.now() / 1000) + 86400);
+  const both = await Promise.all([call("/swipe/vote", { id, v: [1, 1, 1, 0, 0] }), call("/swipe/vote", { id, v: [0, 0, 0, 1, 1] })]);
+  assert.equal(both.filter(x => x[1] && x[1].already).length, 1, "one of the two is told it was already swiped");
+  assert.equal(sql.prepare("SELECT likes + passes AS n FROM swipe_votes WHERE key = 'swipe idea 0'").get().n, 1, "counted once");
+  const creates = [], spy = { ...DB, prepare: q => { if (/^CREATE/.test(q)) creates.push(q); return DB.prepare(q); } };
+  await call("/tagvotes", { votes: [{ k: "kite kit", i: ["Outdoors"] }] }, { origin: APP, ip: "50.0.0.1", e: { ...env, DB: spy } });
+  await call("/tagwork", {}, { origin: APP, ip: "50.0.0.1", e: { ...env, DB: spy } });
+  assert.deepEqual(creates, [], "no CREATE statements once the isolate has made the tables");
+  assert.ok(!sql.prepare("SELECT name FROM sqlite_master WHERE name = 'diag'").get());
+  assert.doesNotMatch(readFileSync(dir + "/worker.js", "utf8"), /INSERT INTO diag/);
+}
+
 console.log("launch tests passed");

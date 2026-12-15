@@ -30,6 +30,15 @@ assert.equal(new Date(w.dayEnd * 1000).toISOString(), "2026-12-01T05:00:00.000Z"
 assert.equal(new Date(w.weekEnd * 1000).toISOString(), "2026-12-07T05:00:00.000Z");
 assert.equal(W(5, Date.UTC(2026, 11, 7, 4, 59)).week, w.week, "Sunday night Eastern is the same week");
 assert.equal(W(5, Date.UTC(2026, 11, 7, 5, 0)).week, w.week + 1, "Monday midnight Eastern starts a new week");
+// Daylight saving time: in summer a day starts at midnight Eastern, 4 AM UTC, like etNow.
+assert.equal(W(5, Date.UTC(2026, 6, 1, 3, 59)).day + 1, W(5, Date.UTC(2026, 6, 1, 4, 0)).day, "July: the day turns at 4 AM UTC");
+assert.equal(new Date(W(5, Date.UTC(2026, 6, 1, 14)).dayEnd * 1000).toISOString(), "2026-07-02T04:00:00.000Z");
+// The week the clocks go back (Sunday Nov 1, 2026): Wednesday is daylight time, the week ends Monday 5 AM UTC.
+const fall = W(5, Date.UTC(2026, 9, 28, 14));
+assert.equal(new Date(fall.weekEnd * 1000).toISOString(), "2026-11-02T05:00:00.000Z");
+assert.equal(new Date(fall.dayEnd * 1000).toISOString(), "2026-10-29T04:00:00.000Z");
+assert.equal(W(5, Date.UTC(2026, 10, 2, 4, 59)).week, fall.week, "Sunday 11:59 PM Eastern (standard time) is the same week");
+assert.equal(W(6, Date.UTC(2026, 6, 1, 5, 59)).day + 1, W(6, Date.UTC(2026, 6, 1, 6, 0)).day, "another start hour stays fixed UTC");
 
 const A = "deviceAAAAAAAAAAAAAA", ip = "1.2.3.4";
 // Day 1: 2 rounds, the 3rd is refused with the day limit and tomorrow's reset.
