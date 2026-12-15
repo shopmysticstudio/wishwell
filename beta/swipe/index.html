@@ -66,7 +66,9 @@ function show() {
   <div class="row"><button class="btn pass" id="no">Pass</button><button class="btn like" id="yes">Like</button></div>
   <p class="muted" style="text-align:center">Or swipe the card: right to like, left to pass.</p>`);
   const card = document.getElementById("card");
-  const pick = v => { votes[at] = v; card.style.transform = `translateX(${v ? 120 : -120}%) rotate(${v ? 8 : -8}deg)`; card.style.opacity = 0; at++; setTimeout(show, 170); };
+  // One vote per card: a second tap while the card flies off is ignored, so votes stay lined up with cards.
+  let picked = false;
+  const pick = v => { if (picked) return; picked = true; votes[at] = v; card.style.transform = `translateX(${v ? 120 : -120}%) rotate(${v ? 8 : -8}deg)`; card.style.opacity = 0; at++; setTimeout(show, 170); };
   document.getElementById("yes").onclick = () => pick(1);
   document.getElementById("no").onclick = () => pick(0);
   let x0 = null;
