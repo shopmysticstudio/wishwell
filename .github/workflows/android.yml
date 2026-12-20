@@ -81,7 +81,10 @@ jobs:
           WISHWELL_UPLOAD_KEY_PASSWORD: ${{ secrets.WISHWELL_UPLOAD_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon bundleRelease assembleDebug
+          ./gradlew --no-daemon bundleRelease assembleRelease assembleDebug
+
+      - name: R8 report (how much code is renamed, and the names the app needs still there)
+        run: python3 scripts/r8-report.py android/app/build/outputs/mapping/release/mapping.txt android/app/build/outputs/bundle/release/app-release.aab
 
       - name: Check native libraries for 16 KB pages
         run: |
@@ -122,6 +125,38 @@ jobs:
           name: wishwell-android-${{ steps.ver.outputs.code }}-build-${{ github.run_number }}
           path: android-app/out/
           retention-days: 30
+
+      # The shrunk release app, for the phone test below only (kept 1 day).
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-apk-for-smoke-test-${{ github.run_number }}
+          path: android-app/android/app/build/outputs/apk/release/app-release.apk
+          retention-days: 1
+
+  # Opens the shrunk release app on an Android emulator: it must start without a crash, the page must
+  # load, and the on-phone idea model must run (it writes its cache file only if MediaPipe works).
+  phone-test:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-apk-for-smoke-test-${{ github.run_number }}
+          path: apk
+      - name: Turn on KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: bash android-app/scripts/phone-test.sh apk/app-release.apk
 
   store-images:
     runs-on: ubuntu-latest

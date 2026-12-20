@@ -36,12 +36,14 @@ android {
             if (keyFile) {
                 signingConfig signingConfigs.upload
             }
-            minifyEnabled false
+            // R8 shrinks and renames the Java code (Play asks for obfuscation; Dec 2026). The mapping file
+            // goes inside the bundle on its own, so Play can still read crash reports.
+            minifyEnabled true
             // Native crash symbols ride inside the bundle, so Play can read native crash reports.
             ndk {
                 debugSymbolLevel 'SYMBOL_TABLE'
             }
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
 }
