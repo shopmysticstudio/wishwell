@@ -130,7 +130,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: release-apk-for-smoke-test-${{ github.run_number }}
-          path: android-app/android/app/build/outputs/apk/release/app-release.apk
+          path: |
+            android-app/android/app/build/outputs/apk/release/app-release.apk
+            android-app/android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 1
 
   # Opens the shrunk release app on an Android emulator: it must start without a crash, the page must
@@ -156,7 +158,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: bash android-app/scripts/phone-test.sh apk/app-release.apk
+          script: bash android-app/scripts/phone-test.sh $(find apk -name app-debug.apk) $(find apk -name app-release.apk)
 
   store-images:
     runs-on: ubuntu-latest
