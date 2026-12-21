@@ -12,6 +12,10 @@
 # are protobuf messages read by field name, so MediaPipe and protobuf keep their names.
 -keep class com.google.mediapipe.** { *; }
 -keep class com.google.protobuf.** { *; }
+# MediaPipe logs with Flogger, which finds its caller by class name on the stack: renaming it
+# stops the model from starting ("no caller found on the stack"), found by the CI phone test.
+-keep class com.google.common.flogger.** { *; }
+-dontwarn com.google.common.flogger.**
 -dontwarn com.google.mediapipe.**
 -dontwarn com.google.protobuf.**
 -dontwarn com.google.auto.value.**
