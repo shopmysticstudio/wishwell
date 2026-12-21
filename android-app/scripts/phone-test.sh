@@ -25,6 +25,8 @@ for APK in "$@"; do
   pid=$(adb shell pidof "$PKG" | tr -d '\r')
   echo "--- app log (pid $pid) ---"
   [ -n "$pid" ] && adb logcat -d --pid="$pid" | grep -vE "ChimeraConfigurator|ZappDownloader" | tail -60
+  echo "--- idea model errors ---"
+  adb logcat -d -s WishwellNative:W AndroidRuntime:E | tail -40
   echo "--- crashes anywhere ---"
   adb logcat -d | grep -E "FATAL EXCEPTION|ClassNotFoundException|NoSuchMethodError|NoSuchFieldError" | tail -20
   crash=$(adb logcat -d | grep -E "FATAL EXCEPTION|ClassNotFoundException|NoSuchMethodError|NoSuchFieldError" | grep -c "$PKG\|mediapipe\|getcapacitor")

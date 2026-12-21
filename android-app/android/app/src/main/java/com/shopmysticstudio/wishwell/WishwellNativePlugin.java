@@ -79,6 +79,8 @@ public class WishwellNativePlugin extends Plugin {
             embedder = TextEmbedder.createFromOptions(getContext(), opts);
         } catch (Throwable t) {
             failed = true;
+            // Shows in the phone log (and the CI phone test) when the idea model can't start.
+            android.util.Log.w("WishwellNative", "idea model failed to start", t);
         }
         return embedder;
     }
