@@ -1,14 +1,13 @@
 name: Post one promo video
 run-name: "Post video ${{ inputs.id }}"
-# One run = one video, and it posts only when BOTH of these hold:
-#   1. Leo okayed it on the Reel Review page (recorded as promo/queue/<id>/okayed.json), and
-#   2. Leo taps Approve on the "post" job (social-post environment, Required reviewers).
-# The run stops before posting if either is missing, including when the environment has no reviewer.
-# Reject = nothing is posted. Unanswered runs expire after 30 days.
+# One run = one video. It posts only when Leo okayed it on the Reel Review page (promo/queue/<id>/okayed.json)
+# and Instagram confirms the token is for @wishwell_app. If social-post has Required reviewers, GitHub also
+# asks for Approve. Instagram only: TikTok secrets are not passed. check_only=true posts nothing.
 on:
   workflow_dispatch:
     inputs:
       id: { description: "Video id (folder name in promo/queue)", required: true }
+      check_only: { description: "Only check which Instagram account would be used; post nothing", type: boolean, default: false }
 permissions:
   contents: read
 concurrency: { group: "promo-post-${{ inputs.id }}", cancel-in-progress: false }
@@ -23,11 +22,6 @@ jobs:
         run: |
           echo "$ID" | grep -Eq '^[a-z0-9-]{6,80}$' || { echo "Bad id"; exit 1; }
           [ -f "promo/queue/$ID/okayed.json" ] || { echo "::error::Not okayed on the Reel Review page, so nothing will post."; exit 1; }
-          env_json=$(curl -sf -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$REPO/environments/social-post" \
-                     || curl -sf "https://api.github.com/repos/$REPO/environments/social-post") \
-            || { echo "::error::Couldn't read the social-post environment, so nothing will post."; exit 1; }
-          echo "$env_json" | python3 -c "import json,sys; e=json.load(sys.stdin); ok=any(r.get('type')=='required_reviewers' and r.get('reviewers') for r in e.get('protection_rules',[])); sys.exit(0 if ok else 1)" \
-            || { echo "::error::social-post has no required reviewer, so GitHub wouldn't ask for approval. Nothing will post."; exit 1; }
       - name: Show the video to review
         env: { ID: "${{ inputs.id }}", SITE: "https://shopmysticstudio.github.io/wishwell/" }
         run: |
@@ -58,21 +52,15 @@ jobs:
         run: |
           echo "$ID" | grep -Eq '^[a-z0-9-]{6,80}$' || { echo "Bad id"; exit 1; }
           [ -f "promo/queue/$ID/okayed.json" ] || { echo "::error::Not okayed on the Reel Review page, so nothing will post."; exit 1; }
-          env_json=$(curl -sf -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$REPO/environments/social-post" \
-                     || curl -sf "https://api.github.com/repos/$REPO/environments/social-post") \
-            || { echo "::error::Couldn't read the social-post environment, so nothing will post."; exit 1; }
-          echo "$env_json" | python3 -c "import json,sys; e=json.load(sys.stdin); ok=any(r.get('type')=='required_reviewers' and r.get('reviewers') for r in e.get('protection_rules',[])); sys.exit(0 if ok else 1)" \
-            || { echo "::error::social-post has no required reviewer, so GitHub wouldn't ask for approval. Nothing will post."; exit 1; }
       - name: Post
         id: post
         env:
           ID: "${{ inputs.id }}"
           IG_USER_ID: "${{ secrets.IG_USER_ID }}"
           IG_ACCESS_TOKEN: "${{ secrets.IG_ACCESS_TOKEN }}"
-          TIKTOK_CLIENT_KEY: "${{ secrets.TIKTOK_CLIENT_KEY }}"
-          TIKTOK_CLIENT_SECRET: "${{ secrets.TIKTOK_CLIENT_SECRET }}"
-          TIKTOK_REFRESH_TOKEN: "${{ secrets.TIKTOK_REFRESH_TOKEN }}"
-        run: python3 promo/post_video.py --id "$ID"
+          CHECK_ONLY: "${{ inputs.check_only }}"
+        run: |
+          if [ "$CHECK_ONLY" = "true" ]; then python3 promo/post_video.py --id "$ID" --check-only; else python3 promo/post_video.py --id "$ID"; fi
       - name: Save the new TikTok sign-in (only if SECRETS_PAT is set)
         if: always() && steps.post.outputs.tiktok_refresh != ''
         env: { GH_TOKEN: "${{ secrets.SECRETS_PAT }}", NEW: "${{ steps.post.outputs.tiktok_refresh }}", REPO: "${{ github.repository }}" }

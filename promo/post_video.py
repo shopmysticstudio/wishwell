@@ -55,6 +55,26 @@ def wait_live(url, minutes=10):
     return False
 
 
+EXPECT_IG_USERNAME = "wishwell_app"
+
+
+def check_instagram_account():
+    """Ask Instagram which account the token belongs to. Refuse unless it is EXPECT_IG_USERNAME and matches IG_USER_ID."""
+    uid, tok = os.environ["IG_USER_ID"], os.environ["IG_ACCESS_TOKEN"]
+    IG = ig_base()
+    if "graph.instagram.com" in IG:
+        st, r = req("GET", IG + "/me?" + urllib.parse.urlencode({"fields": "user_id,username", "access_token": tok}))
+        got_id = str((r or {}).get("user_id", "")) if isinstance(r, dict) else ""
+    else:
+        st, r = req("GET", IG + f"/{uid}?" + urllib.parse.urlencode({"fields": "id,username", "access_token": tok}))
+        got_id = str((r or {}).get("id", "")) if isinstance(r, dict) else ""
+    name = (r or {}).get("username", "") if isinstance(r, dict) else ""
+    if st != 200: raise RuntimeError(f"couldn't read the Instagram account ({st}): {scrub(r)}")
+    if name.lower() != EXPECT_IG_USERNAME: raise RuntimeError(f"the token is for @{name or '?'}, not @{EXPECT_IG_USERNAME}; nothing posted")
+    if got_id != str(uid): raise RuntimeError(f"@{name} id doesn't match IG_USER_ID; nothing posted")
+    return name
+
+
 def instagram(meta, video_url, cover_url):
     uid, tok = os.environ["IG_USER_ID"], os.environ["IG_ACCESS_TOKEN"]
     IG = ig_base()
@@ -121,6 +141,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--id", required=True)
     ap.add_argument("--site", default="https://shopmysticstudio.github.io/wishwell/")
+    ap.add_argument("--check-only", action="store_true", help="Only check which Instagram account the token is for; post nothing")
     a = ap.parse_args()
     if not re.fullmatch(r"[a-z0-9-]{6,80}", a.id): sys.exit("Bad video id")
     d = os.path.join(ROOT, "promo", "queue", a.id)
@@ -136,6 +157,14 @@ def main():
     want_ig = bool(os.environ.get("IG_USER_ID") and os.environ.get("IG_ACCESS_TOKEN"))
     want_tt = all(os.environ.get(k) for k in ("TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET", "TIKTOK_REFRESH_TOKEN"))
     if not (want_ig or want_tt): sys.exit("No platform is connected yet (no secrets set), so nothing was posted.")
+    if want_ig:
+        try: acct = check_instagram_account()
+        except Exception as e: sys.exit(f"Account check failed: {e}")
+        print(f"Account check: the Instagram token is for @{acct}.")
+        if os.environ.get("GITHUB_STEP_SUMMARY"): open(os.environ["GITHUB_STEP_SUMMARY"], "a").write(f"Account check: posting as **@{acct}**\n\n")
+    if a.check_only:
+        print("Check only: nothing was posted."); return
+    if not want_ig: sys.exit("Instagram isn't connected, so nothing was posted.")
 
     if want_ig and "instagram" not in posted:
         if not wait_live(base + "video.mp4"):
